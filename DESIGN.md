@@ -123,21 +123,32 @@ The strongest part of the system — protect it:
 
 Three surface layers, strict rules — never two siblings of the same layer at once:
 
-1. **Popovers** (inbox, team, workspaces, setup, share): transient, anchored to their
+1. **Popovers** (team, workspaces, setup, share): transient, anchored to their
    trigger, dismissed by click-outside or Esc. Built from the popover kit
    (`components/popover.tsx`): section labels, identity rows with quiet trailing
    actions, and `RevealField` inputs that exist only while in use — a menu reads as
    content, not a stack of forms.
-2. **Side panels** (Agent, Narrate): one exclusive slot; opening one closes the other.
+2. **Side panels** include Agent, Narrate, Inbox and Coverage. They share one slot.
+   A selected discussion yields to that slot and returns when the panel closes.
    Panels anchor to the edge their trigger lives on (right cluster → slide from right),
    so a panel always appears under its button.
-3. **Modals** (compare, welcome): scrim + card, one at a time, Esc closes.
+3. **Modals** open one at a time. Welcome, search and shortcut help use native
+   dialogs to hold focus. Escape closes the active dialog.
+
+On Home, keep project names in Fraunces and comment excerpts in Figtree. A project
+title opens the canvas. A comment excerpt opens its thread. Give the review panel
+352px on desktop. At 740px and below, put it in a bottom sheet and keep the
+referenced screen in the visible area above it.
 
 ## Keyboard-first
 
 Every new surface registers a shortcut in `lib/shortcuts.ts` with a description
 (CLAUDE.md rule). Current map: `C` comment · `A` agent · `U` user tests · `⌘T` team ·
 `⌘I` inbox · `⌘L` theme · `⌘±/⌘0` zoom · `?` cheat sheet · `Esc` dismiss.
+
+On Home, `/` focuses project filters. `⌘K` jumps to a project and also searches
+screens and comments in the current project. `D` opens discussions. Arrow keys
+and Enter select search results and mentions.
 
 ## Motion
 

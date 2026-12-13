@@ -1,5 +1,6 @@
 import { BrowserWindow } from "electron";
 import {
+  isWebUrl,
   collapseDynamic,
   crawlablePath,
   detectGate,
@@ -68,6 +69,7 @@ export async function surveyApp(
   knownRoutes: { path: string; dynamic: boolean }[],
   onProgress?: (p: SurveyProgress) => void
 ): Promise<SurveyResult> {
+  if (!isWebUrl(baseUrl)) throw new Error("A web preview address is required");
   const base = baseUrl.replace(/\/+$/, "");
   const startPaths = knownRoutes.filter((r) => !r.dynamic && crawlablePath(r.path)).map((r) => r.path);
   const unresolvedDynamic = knownRoutes.filter((r) => r.dynamic).map((r) => r.path);
@@ -79,6 +81,7 @@ export async function surveyApp(
     height: VIEWPORT.height,
     webPreferences: { offscreen: true, sandbox: true },
   });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   const observations: PageObservation[] = [];
   const captures = new Map<string, Uint8Array>();

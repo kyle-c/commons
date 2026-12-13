@@ -3,13 +3,16 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { COVER_MAX, COVER_PROBE, coverCapacity, firstName, rankCoverFrames } from "./coverScreens";
-import type { MutationCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
   accessibleProject,
-  canAccessProject,
+  canDeleteProject,
   requireProjectAccess,
   requireViewer,
-  resolveViewer, randomToken } from "./access";
+  resolveViewer,
+  randomToken,
+  visibleProjects,
+} from "./access";
 import { isMember, ensurePersonalWorkspace } from "./workspaces";
 import { requireWebPattern, requireWebUrl } from "./urls";
 
@@ -74,80 +77,91 @@ export const get = query({
   handler: async (ctx, args) => accessibleProject(ctx, args.projectId, await resolveViewer(ctx, args)),
 });
 
-// Home view: every project this user can see (archived included, flagged by
-// archivedAt — the client tucks those behind a per-workspace toggle), with
-// creator, presence, the viewer's pins, and the "needs you" signal.
+// Project jump and Home use the same permissions, identity and recency.
+// A jump has no need for covers, screenshots, messages or open-thread counts.
+async function projectSummaries(ctx: QueryCtx, userId: Id<"users">) {
+  const [projects, pins] = await Promise.all([
+    visibleProjects(ctx, userId),
+    ctx.db.query("projectPins").withIndex("by_user", q => q.eq("userId", userId)).collect(),
+  ]);
+  const pinned = new Set(pins.map(p => p.projectId));
+  const workspaceIds = new Set(projects.flatMap(p => p.workspaceId ? [p.workspaceId] : []));
+  const creatorIds = new Set(projects.map(p => p.createdBy));
+  const [workspaces, creators] = await Promise.all([
+    Promise.all([...workspaceIds].map(async id => [id, await ctx.db.get(id)] as const)).then(rows => new Map(rows)),
+    Promise.all([...creatorIds].map(async id => [id, (await ctx.db.get(id))?.name] as const)).then(rows => new Map(rows)),
+  ]);
+
+  return Promise.all(projects.map(async p => {
+    const [thread, session] = await Promise.all([
+      ctx.db.query("threads").withIndex("by_project", q => q.eq("projectId", p._id)).order("desc").first(),
+      ctx.db.query("agentSessions").withIndex("by_project", q => q.eq("projectId", p._id)).order("desc").first(),
+    ]);
+    const name = creators.get(p.createdBy);
+    const workspace = p.workspaceId ? workspaces.get(p.workspaceId) : null;
+    return {
+      project: p,
+      summary: {
+        _id: p._id, _creationTime: p._creationTime,
+        name: p.name, framework: p.framework, status: p.status, archivedAt: p.archivedAt,
+        workspaceId: p.workspaceId, workspaceName: workspace?.name,
+        canDelete: canDeleteProject(p, workspace?.createdBy, userId),
+        creator: name ? { _id: p.createdBy, name } : null,
+        pinned: pinned.has(p._id),
+        lastActivityAt: Math.max(p._creationTime, thread?._creationTime ?? 0, session?._creationTime ?? 0, p.lastDeployAt ?? 0),
+      },
+    };
+  }));
+}
+
+export const listForJump = query({
+  args: { userId: v.optional(v.id("users")), sessionToken: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const userId = await resolveViewer(ctx, args);
+    if (!userId) return [];
+    return (await projectSummaries(ctx, userId)).map(row => row.summary);
+  },
+});
+
 export const listWithActivity = query({
   args: { userId: v.optional(v.id("users")), sessionToken: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const userId = await resolveViewer(ctx, args);
-    const projects = await ctx.db.query("projects").collect();
-    const visible = await Promise.all(projects.map((p) => canAccessProject(ctx, p, userId)));
-    const active = projects.filter((_, i) => visible[i]);
-    const workspaceNames = new Map<string, string>();
-    for (const p of active) {
-      if (p.workspaceId && !workspaceNames.has(p.workspaceId)) {
-        workspaceNames.set(p.workspaceId, (await ctx.db.get(p.workspaceId))?.name ?? "");
-      }
-    }
-    const pins = userId
-      ? await ctx.db
-          .query("projectPins")
-          .withIndex("by_user", (q) => q.eq("userId", userId))
-          .collect()
-      : [];
-    const pinned = new Set(pins.map((p) => p.projectId as string));
+    if (!userId) return [];
+    const summaries = await projectSummaries(ctx, userId);
     return await Promise.all(
-      active.map(async (project) => {
-        const creator = await ctx.db.get(project.createdBy);
-        // Live avatars come from presence.activeByProject, a separate
-        // subscription, so heartbeat churn never re-runs this query. The
-        // activeUsers COMPAT field that used to re-couple it here (for
-        // ≤0.2.37 renderers) is gone — every shipped client reads the
-        // dedicated subscription now, so the isolation is finally real.
-        // Bounded reads: the home needs counts and recency, not full
-        // histories. (A dead `thumbnail` payload used to force full thread +
-        // frame collects here on every invalidation — removed.)
-        const frames = await ctx.db
-          .query("frames")
-          .withIndex("by_project", (q) => q.eq("projectId", project._id))
-          .take(201);
-        const threads = await ctx.db
-          .query("threads")
-          .withIndex("by_project", (q) => q.eq("projectId", project._id))
-          .order("desc")
-          .take(201);
-        const newestSession = await ctx.db
-          .query("agentSessions")
-          .withIndex("by_project", (q) => q.eq("projectId", project._id))
-          .order("desc")
-          .first();
-        // "Where is the action": the newest thread/agent session beats the
-        // creation date for ordering and the card's "active … ago" label.
-        const lastActivityAt = Math.max(
-          project._creationTime,
-          threads[0]?._creationTime ?? 0,
-          newestSession?._creationTime ?? 0
-        );
-        // "Needs you": threads someone else opened after your previous visit
-        // ended. Only fires on projects you've actually been to — the strip
-        // is a return prompt, not a discovery feed.
-        const visit = userId
-          ? await ctx.db
-              .query("presence")
-              .withIndex("by_user_project", (q) => q.eq("userId", userId).eq("projectId", project._id))
-              .unique()
-          : null;
-        const since = visit?.previousVisitAt;
-        const newThreadsSinceVisit = since
-          ? threads.filter((t) => t._creationTime > since && t.createdBy !== userId).length
-          : 0;
+      summaries.map(async ({ project, summary }) => {
+        // Recent presence is a separate subscription. Only the viewer's
+        // own visit matters here, for the "since your last visit" strip.
+        const [frames, candidates, visit] = await Promise.all([
+          ctx.db.query("frames").withIndex("by_project", q => q.eq("projectId", project._id))
+            .filter(q => q.eq(q.field("deletedAt"), undefined)).take(201),
+          ctx.db.query("threads").withIndex("by_project_resolved", q =>
+            q.eq("projectId", project._id).eq("resolvedAt", undefined)).order("desc").take(201),
+          ctx.db.query("presence").withIndex("by_user_project", q =>
+            q.eq("userId", userId).eq("projectId", project._id)).unique(),
+        ]);
+        // A removed screen keeps its threads for undo, but they are no longer destinations.
+        const liveIds = new Set(frames.map(f => f._id));
+        if (frames.length === 201) {
+          const missing = new Set(candidates.flatMap(t => t.frameId && !liveIds.has(t.frameId) ? [t.frameId] : []));
+          await Promise.all([...missing].map(async id => {
+            const frame = await ctx.db.get(id);
+            if (frame && !frame.deletedAt && frame.projectId === project._id) liveIds.add(id);
+          }));
+        }
+        const threads = candidates.filter(t => !t.frameId || liveIds.has(t.frameId));
+        // Home compares with the latest visit. previousVisitAt is the baseline
+        // for the in-project catch-up summary and lags by a whole visit.
+        const newThreads = visit
+          ? threads.filter(t => t._creationTime > visit.lastSeenAt && t.createdBy !== userId)
+          : [];
         // The card's cover: a few of the project's own screens, shaped like
         // its frames, with the newest open comment pinned where it was left.
         // Snapshot probes are capped, and thumbnails win over full captures.
-        const newestOpen = threads.find((t) => !t.resolvedAt);
+        const newestOpen = threads[0];
         const probed: { frame: (typeof frames)[number]; snap: Doc<"frameSnapshots"> | null }[] = [];
-        for (const frame of rankCoverFrames(frames, newestOpen?.frameId).slice(0, COVER_PROBE)) {
+        for (const frame of project.coverImageId ? [] : rankCoverFrames(frames, newestOpen?.frameId).slice(0, COVER_PROBE)) {
           const snap = await ctx.db
             .query("frameSnapshots")
             .withIndex("by_frame", (q) => q.eq("frameId", frame._id))
@@ -180,17 +194,15 @@ export const listWithActivity = query({
           : null;
         const openingAuthor = opening?.authorId ? (await ctx.db.get(opening.authorId))?.name : opening?.guestName;
         return {
-          ...project,
+          ...summary,
+          gitRemote: project.gitRemote, visibility: project.visibility, brandColors: project.brandColors,
           coverUrl: project.coverImageId ? await ctx.storage.getUrl(project.coverImageId) : null,
-          workspaceName: project.workspaceId ? workspaceNames.get(project.workspaceId) : undefined,
-          lastActivityAt,
-          creator,
           frameCount: frames.length,
-          openThreadCount: threads.filter((t) => !t.resolvedAt).length,
-          pinned: pinned.has(project._id),
-          newThreadsSinceVisit,
+          openThreadCount: threads.length,
+          newThreadsSinceVisit: newThreads.length,
+          newThreadId: newThreads[0]?._id,
           coverScreens,
-          openThread: opening ? { author: firstName(openingAuthor ?? "Someone"), body: opening.body.slice(0, 180) } : null,
+          openThread: opening ? { threadId: opening.threadId, author: firstName(openingAuthor ?? "Someone"), body: opening.body.slice(0, 180) } : null,
         };
       })
     );
@@ -317,7 +329,7 @@ export const claimSnapshotRefresh = mutation({
   },
 });
 
-// Web share link: mint/revoke the read-only /p/<token> page (creator-only).
+// The creator can activate or revoke guest viewing and commenting.
 export const setShareToken = mutation({
   args: {
     projectId: v.id("projects"),
@@ -327,8 +339,9 @@ export const setShareToken = mutation({
   },
   handler: async (ctx, args) => {
     const userId = await resolveViewer(ctx, args);
-    const project = await ctx.db.get(args.projectId);
+    const project = await accessibleProject(ctx, args.projectId, userId);
     if (!project || project.createdBy !== userId) throw new Error("Only the project creator can share to web");
+    if (project.archivedAt && args.enable) throw new Error("Restore the project before sharing.");
     const shareToken = args.enable
       ? (project.shareToken ?? randomToken(16))
       : undefined;
@@ -395,18 +408,7 @@ export const catchUp = query({
   },
 });
 
-/** Everything the read-only web share page needs, keyed by its token. */
-/**
- * The same project data, for the real web app running in guest mode.
- *
- * Phase 3 replaces the hand-written share template with the actual canvas,
- * scoped by the share token instead of a session. The token *is* the
- * credential here: holding it is the whole authorisation story, which is why
- * revoking it in Sharing cuts access instantly.
- *
- * Returns whole message docs (not a flattened view), so the guest canvas and
- * keeps ids, so a guest can reply to a thread rather than only read it.
- */
+/** Guest canvas and comments. The link itself grants access until revoked or archived. */
 export const sharePage = query({
   args: { shareToken: v.string() },
   handler: async (ctx, { shareToken }) => {
@@ -423,7 +425,7 @@ export const sharePage = query({
       .withIndex("by_project", (q) => q.eq("projectId", project._id))
       .collect();
     const framesWithSnapshots = await Promise.all(
-      frames.map(async (frame) => {
+      frames.filter(f => !f.deletedAt).map(async (frame) => {
         const snapshot = await ctx.db
           .query("frameSnapshots")
           .withIndex("by_frame", (q) => q.eq("frameId", frame._id))
@@ -440,8 +442,9 @@ export const sharePage = query({
       .query("threads")
       .withIndex("by_project", (q) => q.eq("projectId", project._id))
       .collect();
+    const liveIds = new Set(framesWithSnapshots.map(f => f._id));
     const threadsWithMessages = await Promise.all(
-      threads.map(async (thread) => {
+      threads.filter(t => !t.frameId || liveIds.has(t.frameId)).map(async (thread) => {
         const messages = await ctx.db
           .query("messages")
           .withIndex("by_thread", (q) => q.eq("threadId", thread._id))
@@ -452,7 +455,8 @@ export const sharePage = query({
             messages.map(async (m) => {
               const author = m.authorId ? await ctx.db.get(m.authorId) : null;
               return {
-                ...m,
+                _id: m._id, _creationTime: m._creationTime, threadId: m.threadId,
+                guestName: m.guestName, body: m.body, mentions: [],
                 author: author
                   ? { _id: author._id, name: author.name, avatarColor: author.avatarColor, avatarUrl: author.avatarUrl }
                   : null,
@@ -468,9 +472,14 @@ export const sharePage = query({
     const annotations = (
       await ctx.db
         .query("annotations")
-        .withIndex("by_project", (q) => q.eq("projectId", project._id))
+        .withIndex("by_project_status", q => q.eq("projectId", project._id).eq("status", "approved"))
         .take(500)
-    ).filter((a) => a.status === "approved");
+    ).filter(a => !a.frameId || liveIds.has(a.frameId))
+      .map(a => ({
+        _id: a._id, frameId: a.frameId, text: a.text, inferred: a.citations.length === 0,
+        // Older web bundles check citations.length. Keep that signal without sharing internal refs.
+        citations: a.citations.map(c => ({ kind: c.kind })),
+      }));
 
     return {
       project: {
@@ -501,7 +510,7 @@ export const setVisibility = mutation({
     // The creator check is only as good as the identity behind it, so the
     // identity comes from the session, never from the userId argument.
     const userId = await requireViewer(ctx, viewer);
-    const project = await ctx.db.get(projectId);
+    const project = await accessibleProject(ctx, projectId, userId);
     if (!project || project.createdBy !== userId) throw new Error("Only the project's creator can change visibility.");
     await ctx.db.patch(projectId, { visibility });
   },
@@ -516,9 +525,14 @@ export const setMembers = mutation({
   },
   handler: async (ctx, { projectId, memberIds, ...viewer }) => {
     const userId = await requireViewer(ctx, viewer);
-    const project = await ctx.db.get(projectId);
+    const project = await accessibleProject(ctx, projectId, userId);
     if (!project || project.createdBy !== userId) throw new Error("Only the project's creator can manage members.");
-    await ctx.db.patch(projectId, { memberIds: memberIds.filter((id) => id !== project.createdBy) });
+    const unique = [...new Set(memberIds)].filter(id => id !== userId);
+    if (project.workspaceId) {
+      const valid = await Promise.all(unique.map(id => isMember(ctx, project.workspaceId!, id)));
+      if (valid.includes(false)) throw new Error("Choose current workspace members.");
+    }
+    await ctx.db.patch(projectId, { memberIds: unique });
   },
 });
 
@@ -679,7 +693,7 @@ export const archive = mutation({
 });
 
 // Archive/restore from the home card. Any workspace member — same trust
-// level as rename. Archiving hides the card (share links stay alive);
+// level as rename. Archiving hides the card and suspends guest access;
 // restoring puts it back in the grid.
 export const setArchived = mutation({
   args: {
@@ -719,9 +733,13 @@ export const deleteArchived = mutation({
     sessionToken: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const viewerId = await resolveViewer(ctx, args);
+    const viewerId = await requireViewer(ctx, args);
     const project = await accessibleProject(ctx, args.projectId, viewerId);
     if (!project) throw new Error("You don't have access to this project.");
+    const workspace = project.workspaceId ? await ctx.db.get(project.workspaceId) : null;
+    if (!canDeleteProject(project, workspace?.createdBy, viewerId)) {
+      throw new Error("Only the project or workspace creator can permanently delete a project.");
+    }
     if (!project.archivedAt) {
       throw new Error("Archive the project before deleting it — deletion is only offered from the archive.");
     }
@@ -1111,6 +1129,7 @@ export const ogForShareToken = internalQuery({
     const frames = await ctx.db
       .query("frames")
       .withIndex("by_project", (q) => q.eq("projectId", project._id))
+      .filter(q => q.eq(q.field("deletedAt"), undefined))
       .collect();
     const home =
       frames.find((f) => f.kind === "route" && (f.routePath ?? "") === "/") ??
@@ -1174,6 +1193,12 @@ export const setCover = mutation({
     const viewerId = await resolveViewer(ctx, args);
     const project = await accessibleProject(ctx, args.projectId, viewerId);
     if (!project) throw new Error("You don't have access to this project.");
+    if (project.coverImageId === args.storageId) return;
+    const file = await ctx.db.system.get("_storage", args.storageId);
+    if (!file || !["image/png", "image/jpeg", "image/webp"].includes(file.contentType ?? "") ||
+        file.size > 10 * 1024 * 1024 || file.size === 0) {
+      throw new Error("Choose a PNG, JPG or WebP image up to 10 MB.");
+    }
     if (project.coverImageId) await ctx.storage.delete(project.coverImageId).catch(() => {});
     await ctx.db.patch(args.projectId, { coverImageId: args.storageId });
   },

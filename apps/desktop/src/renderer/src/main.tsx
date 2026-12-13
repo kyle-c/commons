@@ -11,6 +11,7 @@ import { loadBrandFonts } from "./lib/fonts";
 import faviconUrl from "./assets/favicon.png";
 import "./theme.css";
 import "./styles.css";
+import "./library.css";
 
 // Favicon through the bundler so the hashed asset ships identically to the
 // desktop build and the /app web deployment (which uploads assets/*).

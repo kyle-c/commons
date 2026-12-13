@@ -10,6 +10,7 @@ import {
   canAccessProject,
   filterMentions,
   requireProjectAccess,
+  requireProjectTargets,
   requireViewer,
   resolveViewer,
 } from "./access";
@@ -85,7 +86,7 @@ async function scheduleSlackPost(
   let imageTitle = project.name;
   if (thread?.frameId) {
     const frame = await ctx.db.get(thread.frameId);
-    if (frame) {
+    if (frame && !frame.deletedAt && frame.projectId === project._id) {
       imageTitle = frame.title;
       const snapshot = await ctx.db
         .query("frameSnapshots")
@@ -141,6 +142,7 @@ export const createThread = mutation({
     if (!project || !(await canAccessProject(ctx, project, thread.createdBy))) {
       throw new Error("You don't have access to this project.");
     }
+    await requireProjectTargets(ctx, thread);
     // Private projects: mentions of non-members are dropped, never notified.
     const mentions = await filterMentions(ctx, project, rawMentions);
     const threadId = await ctx.db.insert("threads", thread);
@@ -269,10 +271,10 @@ export const guestThread = internalMutation({
   },
   handler: async (ctx, args) => {
     const project = await projectByShareToken(ctx, args.shareToken);
-    if (!project) return null;
+    if (!project || project.archivedAt) return null;
     if (args.frameId) {
       const frame = await ctx.db.get(args.frameId);
-      if (!frame || frame.projectId !== project._id) return null;
+      if (!frame || frame.deletedAt || frame.projectId !== project._id) return null;
     }
     const guestName = args.name.slice(0, 40) || "Guest";
     const threadId = await ctx.db.insert("threads", {
@@ -305,7 +307,11 @@ export const guestReply = internalMutation({
   handler: async (ctx, args) => {
     const project = await projectByShareToken(ctx, args.shareToken);
     const thread = await ctx.db.get(args.threadId);
-    if (!project || !thread || thread.projectId !== project._id) return null;
+    if (!project || project.archivedAt || !thread || thread.projectId !== project._id) return null;
+    if (thread.frameId) {
+      const frame = await ctx.db.get(thread.frameId);
+      if (!frame || frame.deletedAt || frame.projectId !== project._id) return null;
+    }
     return await ctx.db.insert("messages", {
       threadId: args.threadId,
       guestName: args.name.slice(0, 40) || "Guest",
@@ -394,16 +400,19 @@ export const threadsForProject = query({
           .withIndex("by_thread", (q) => q.eq("threadId", thread._id))
           .collect();
         const withAuthors = await Promise.all(
-          messages.map(async (m) => ({
-            ...m,
-            author: m.authorId ? await ctx.db.get(m.authorId) : null,
-            imageUrls:
-              m.images && m.images.length > 0
-                ? (await Promise.all(m.images.map((id) => ctx.storage.getUrl(id)))).filter(
-                    (u): u is string => u !== null
-                  )
-                : undefined,
-          }))
+          messages.map(async (m) => {
+            const person = m.authorId ? await ctx.db.get(m.authorId) : null;
+            return {
+              ...m,
+              author: person && { _id: person._id, name: person.name, avatarColor: person.avatarColor, avatarUrl: person.avatarUrl },
+              imageUrls:
+                m.images && m.images.length > 0
+                  ? (await Promise.all(m.images.map((id) => ctx.storage.getUrl(id)))).filter(
+                      (u): u is string => u !== null
+                    )
+                  : undefined,
+            };
+          })
         );
         return { ...thread, messages: withAuthors };
       })
@@ -431,15 +440,22 @@ export const inbox = query({
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .order("desc")
       .take(50);
-    return await Promise.all(
-      items.map(async (n) => {
-        const message = await ctx.db.get(n.messageId);
-        const thread = await ctx.db.get(n.threadId);
-        const author = message?.authorId ? await ctx.db.get(message.authorId) : null;
-        const project = thread ? await ctx.db.get(thread.projectId) : null;
-        return { ...n, message, thread, author, project };
-      })
-    );
+    // Notifications can outlive project membership, a privacy change or
+    // even the project itself. Check today's access before reading messages.
+    const visible = await Promise.all(items.map(async (n) => {
+      const thread = await ctx.db.get(n.threadId);
+      if (!thread) return null;
+      const project = await accessibleProject(ctx, thread.projectId, userId);
+      if (!project) return null;
+      const message = await ctx.db.get(n.messageId);
+      if (!message || message.threadId !== thread._id) return null;
+      const author = message.authorId ? await ctx.db.get(message.authorId) : null;
+      return {
+        ...n, message: { body: message.body }, thread: { _id: thread._id, projectId: thread.projectId },
+        author: author && { name: author.name }, project: { name: project.name },
+      };
+    }));
+    return visible.filter(item => item !== null);
   },
 });
 

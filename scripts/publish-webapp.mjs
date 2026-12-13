@@ -88,7 +88,7 @@ indexHtml = indexHtml.replaceAll(/(\/app\/assets\/[^"']+)/g, `$1?v=${v}`);
 // deployment's storage origin — swap in a web-appropriate policy.
 indexHtml = indexHtml.replace(
   /content="default-src[^"]*"/,
-  `content="default-src 'self'; script-src 'self' https://*.convex.cloud; style-src 'self' 'unsafe-inline' https://*.convex.cloud; font-src 'self' https://*.convex.cloud; connect-src 'self' https://*.convex.cloud wss://*.convex.cloud; frame-src https:; img-src 'self' data: https:;"`
+  `content="default-src 'self'; script-src 'self' https://*.convex.cloud; style-src 'self' 'unsafe-inline' https://*.convex.cloud; font-src 'self' https://*.convex.cloud; connect-src 'self' https://*.convex.cloud wss://*.convex.cloud; object-src 'none'; base-uri 'none'; frame-src https:; img-src 'self' data: https:;"`
 );
 
 convexRun("updates:publishWebApp", { indexHtml, files: uploaded });

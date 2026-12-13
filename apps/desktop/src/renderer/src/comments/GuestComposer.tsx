@@ -19,7 +19,11 @@ export default function GuestComposer({
   autoFocus,
   onSubmit,
   onCancel,
+  initial,
+  onDraft,
 }: {
+  initial?: string;
+  onDraft?: (body: string) => void;
   placeholder: string;
   submitLabel: string;
   autoFocus?: boolean;
@@ -27,8 +31,8 @@ export default function GuestComposer({
   onSubmit: (name: string, body: string) => Promise<boolean>;
   onCancel?: () => void;
 }) {
-  const [name, setName] = useState(storedGuestName());
-  const [body, setBody] = useState("");
+  const [name, setName] = useState(storedGuestName);
+  const [body, setBody] = useState(initial ?? "");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -39,27 +43,40 @@ export default function GuestComposer({
     setBusy(true);
     setFailed(false);
     rememberGuestName(name.trim());
-    const ok = await onSubmit(name.trim(), body.trim());
+    const ok = await onSubmit(name.trim(), body.trim()).catch(() => false);
     setBusy(false);
-    if (ok) setBody("");
-    else setFailed(true);
+    if (ok) {
+      setBody("");
+      onDraft?.("");
+    } else setFailed(true);
   };
 
   return (
     <div className="guest-composer">
       <input
         className="guest-composer-name"
+        readOnly={busy}
+        aria-label="Your name"
+        maxLength={40}
         placeholder="Your name"
         value={name}
         onChange={(e) => setName(e.target.value)}
       />
       <textarea
+        readOnly={busy}
+        maxLength={2000}
+        aria-label={placeholder}
         autoFocus={autoFocus}
         placeholder={placeholder}
         value={body}
         rows={2}
-        onChange={(e) => setBody(e.target.value)}
+        onChange={(e) => {
+          setBody(e.target.value);
+          onDraft?.(e.target.value);
+          setFailed(false);
+        }}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || busy) return;
           if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             void submit();
@@ -67,7 +84,11 @@ export default function GuestComposer({
           if (e.key === "Escape" && onCancel) onCancel();
         }}
       />
-      {failed && <span className="guest-composer-error">That didn't post. Check your connection and try again.</span>}
+      {failed && (
+        <span className="guest-composer-error" role="alert">
+          That didn't post. Check your connection and try again.
+        </span>
+      )}
       <div className="guest-composer-actions">
         {onCancel && (
           <button className="btn ghost" onClick={onCancel} disabled={busy}>

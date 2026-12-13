@@ -1174,89 +1174,6 @@ textarea:focus {
   justify-content: flex-end;
 }
 
-/* Home search + command palette */
-.home-search {
-  flex: 0 1 320px;
-  margin-left: auto;
-  margin-right: 12px;
-  font: inherit;
-  color: var(--text-primary);
-  background: var(--bg-input);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  padding: 7px 10px;
-}
-.home-search:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-.badge.setup {
-  color: var(--danger, #f87171);
-}
-.palette-overlay {
-  animation: fade-in var(--dur-fast) var(--ease-out);
-  position: fixed;
-  inset: 0;
-  background: color-mix(in srgb, var(--bg-canvas) 60%, transparent);
-  display: flex;
-  justify-content: center;
-  padding-top: 14vh;
-  z-index: 80;
-}
-.palette {
-  transform-origin: top center;
-  animation: pop-in var(--dur-fast) var(--ease-out);
-  width: 520px;
-  height: fit-content;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-panel);
-  overflow: hidden;
-}
-.palette input {
-  width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  font-size: var(--text-md);
-  color: var(--text-primary);
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--border-subtle);
-  padding: 14px 16px;
-  outline: none;
-}
-.palette-results {
-  max-height: 320px;
-  overflow-y: auto;
-  padding: 6px;
-}
-.palette-results button {
-  transition: background var(--dur-fast) var(--ease-out);
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  color: var(--text-primary);
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  padding: 9px 10px;
-  cursor: pointer;
-}
-.palette-results button.hl {
-  background: var(--bg-hover);
-}
-.palette-name {
-  font-weight: 500;
-}
-.palette-empty {
-  padding: 12px 10px;
-}
-
 /* Workspaces: grouped home + titlebar popover */
 .workspace-section {
   margin-bottom: 28px;
@@ -2320,52 +2237,7 @@ kbd {
   font-size: 9px;
 }
 
-/* Home titlebar search: compact sibling of the icon buttons. */
-.titlebar-search {
-  width: 240px;
-  padding: 5px 10px;
-  font-size: var(--text-sm);
-  -webkit-app-region: no-drag;
-}
-
-/* Centered home search — macOS-toolbar convention. Absolute so the uneven
-   left/right clusters can't pull it off center. */
-.titlebar {
-  position: relative;
-}
-.titlebar-search.centered {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 300px;
-}
-
-/* Creation lives in the grid: a quiet tile at the end of each workspace's
-   row, where the new project will actually land. */
-.new-project-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 180px;
-  border: 1px dashed var(--border-default);
-  border-radius: var(--radius-lg);
-  color: var(--text-secondary);
-  background: transparent;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
-}
-.new-project-tile:hover {
-  border-color: var(--accent);
-  color: var(--text-primary);
-  background: var(--bg-panel);
-}
-.new-project-tile:disabled {
-  opacity: 0.6;
-}
+.titlebar { position: relative; }
 
 /* ---------- Popover kit (components/popover.tsx) ----------
    Menus read as content: section labels, identity rows, quiet trailing
@@ -2630,9 +2502,6 @@ kbd {
   white-space: nowrap;
 }
 
-/* Card rename: pen fades in on hover; the cover's name becomes an input.
-   Colors here are cover-local (covers are brand gradients, not theme
-   surfaces), matching the existing white-on-gradient name. */
 .project-card {
   position: relative;
 }
@@ -2642,7 +2511,7 @@ kbd {
   right: 26px;
   z-index: 2;
   opacity: 0;
-  /* Ribbon covers vary from sand to charcoal — panel-toned chips stay
+  /* Covers vary from sand to charcoal — panel-toned chips stay
      readable over any of them in both themes. */
   color: var(--text-primary);
   background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
@@ -2939,9 +2808,6 @@ kbd {
 .card-actions .card-edit {
   position: static;
 }
-.new-project-tile {
-  padding: 0 16px;
-}
 
 /* Inline link inside hints (e.g. Slack's webhook guide). */
 .hint-link {
@@ -2966,177 +2832,6 @@ kbd {
 .reveal-check {
   color: var(--success);
   display: inline-flex;
-}
-
-/* ---------- Home organization: status, pins, archive, needs-you ---------- */
-
-/* A pinned card keeps its pin visible; unpinned cards reveal it on hover. */
-.card-edit.pinned {
-  opacity: 1;
-  color: var(--accent);
-}
-
-/* Card foot: left-aligned plain-text signals (no pills), avatars right. */
-.foot-signals {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  min-width: 0;
-}
-.signal {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  white-space: nowrap;
-}
-.signal.warn {
-  color: var(--warning);
-}
-.signal.comment {
-  color: var(--comment);
-}
-.status-wrap {
-  position: relative;
-  display: inline-flex;
-}
-.status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 0;
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.status-chip:hover {
-  color: var(--text-primary);
-}
-/* Unlabeled projects: the affordance only appears on card hover, and it
-   trails the other signals so revealing it never reflows them. */
-.status-chip.unset {
-  color: var(--text-tertiary);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-.project-card:hover .status-chip.unset,
-.status-chip.unset:focus-visible {
-  opacity: 1;
-}
-.status-swatch {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: none;
-}
-.menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-}
-.status-menu {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 3px;
-  min-width: 130px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-panel);
-  z-index: 95;
-  transform-origin: bottom left;
-  animation: pop-in var(--dur-fast) var(--ease-out);
-}
-.status-menu button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 9px;
-  border-radius: 4px;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  text-align: left;
-}
-.status-menu button:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-.status-menu button.on {
-  color: var(--text-primary);
-  background: var(--bg-active);
-}
-
-/* Needs-you strip: a return prompt, quieter than the project grid. */
-.needs-you {
-  margin-bottom: 28px;
-}
-.needs-you-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.needs-you-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 12px 7px 8px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
-}
-.needs-you-card:hover {
-  border-color: var(--accent);
-  background: var(--bg-hover);
-}
-.ny-swatch {
-  width: 30px;
-  height: 22px;
-  border-radius: 4px;
-  flex: none;
-}
-.ny-name {
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-  font-weight: 500;
-}
-.ny-reason {
-  font-size: var(--text-xs);
-  color: var(--accent);
-}
-
-/* Archived: tucked behind a per-workspace disclosure, cards dimmed. */
-.archived-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 10px;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-.archived-toggle:hover {
-  color: var(--text-secondary);
-}
-.archived-toggle svg {
-  transition: transform var(--dur-fast) var(--ease-out);
-}
-.archived-grid {
-  margin-top: 12px;
-}
-.archived-grid .project-card {
-  opacity: 0.55;
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-.archived-grid .project-card:hover {
-  opacity: 1;
-}
-.restore-btn {
-  margin-left: auto;
-  font-size: var(--text-xs);
-  padding: 2px 8px;
 }
 
 /* ---------- Open-project tabs (Figma-style) ---------- */
@@ -3201,20 +2896,6 @@ kbd {
 .tab-add {
   font-size: var(--text-lg);
   color: var(--text-tertiary);
-}
-
-/* Collapsed titlebar search: expands in from the icon, right-aligned. */
-/* Grows out of the search icon's footprint — a touch slower than the
-   standard entrance so the expansion itself is legible. */
-@keyframes search-expand {
-  from {
-    width: 34px;
-    opacity: 0.3;
-  }
-}
-.titlebar-search.flyout {
-  width: 240px;
-  animation: search-expand 320ms var(--ease-out);
 }
 
 /* Prototype toolbar address chip: screen name + path, like a frame header. */
@@ -3863,12 +3544,6 @@ kbd {
 .empty-hero .hint {
   max-width: 46ch;
 }
-.empty-hero-tile {
-  margin-top: 14px;
-  width: 380px;
-  padding: 36px 20px;
-}
-
 /* ── Getting started (first-run checklist) ───────────────────────────────
    Self-completing: checks come from lib/firsts marks at the real action
    sites, never from a Next button. Lives at the head of the home grid,
@@ -4655,7 +4330,6 @@ kbd {
 .thread-panel,
 .agent-panel,
 .overlay-card,
-.status-menu,
 .getting-started.in-project,
 .canvas-toolbar,
 .minimap,
@@ -4681,7 +4355,6 @@ kbd {
   border-radius: var(--radius-sheet);
 }
 .mention-menu,
-.status-menu,
 .toast {
   border-radius: 10px;
 }

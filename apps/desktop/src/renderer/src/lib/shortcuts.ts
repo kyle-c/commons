@@ -21,7 +21,8 @@ function ensureListener(): void {
   listening = true;
   window.addEventListener("keydown", (e) => {
     const target = e.target as HTMLElement;
-    if (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable) return;
+    if (e.defaultPrevented || e.isComposing || e.altKey || document.querySelector("dialog[open]")) return;
+    if (["TEXTAREA", "INPUT", "SELECT"].includes(target.tagName) || target.isContentEditable) return;
     for (const shortcut of shortcuts) {
       if (e.key.toLowerCase() === shortcut.key && (e.metaKey || e.ctrlKey) === shortcut.meta) {
         e.preventDefault();

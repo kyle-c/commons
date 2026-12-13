@@ -97,6 +97,7 @@ export type AgentSessionStatus =
 
 /** What the session was started from — lets the renderer refresh the right frame. */
 export interface AgentSessionContext {
+  hostUserId?: string;
   projectId?: string;
   threadId?: string;
   frameId?: string;
@@ -385,7 +386,7 @@ export interface CommonsApi {
   sendAgentPrompt(sessionId: string, prompt: string): Promise<void>;
   stopAgentSession(sessionId: string): Promise<void>;
   listAgentSessions(): Promise<AgentSessionInfo[]>;
-  onAgentEvent(cb: (sessionId: string, event: AgentSessionEvent) => void): () => void;
+  onAgentEvent(cb: (sessionId: string, event: AgentSessionEvent, context: AgentSessionContext) => void): () => void;
   /**
    * Render a URL offscreen and return a PNG (SNAP-1). waitForDeploy first
    * polls until the URL serves 200 (draft previews build after the push) —

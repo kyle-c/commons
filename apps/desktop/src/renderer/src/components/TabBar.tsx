@@ -1,11 +1,7 @@
+import { useEffect, useRef } from "react";
 import Icon from "./icons";
 import type { ProjectTab } from "../lib/tabs";
 
-/**
- * The open-project tab strip, shared by the home and project titlebars.
- * Home is a pinned icon tab; "+" returns to the grid where creation lives.
- * Cycle with ⌃Tab / ⌃⇧Tab or ⌘⇧[ / ⌘⇧].
- */
 export default function TabBar({
   tabs,
   active,
@@ -13,51 +9,52 @@ export default function TabBar({
   onClose,
 }: {
   tabs: ProjectTab[];
-  active: string; // "home" | projectId
+  active: string;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
 }) {
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, tabs.length]);
+
   return (
-    <div className="tab-strip">
+    <nav className="tab-strip" aria-label="Open projects" ref={strip}>
       <button
         className={`tab tab-home ${active === "home" ? "active" : ""}`}
+        aria-current={active === "home" ? "page" : undefined}
         aria-label="Home"
         title="Home"
-        onClick={(e) => {
-          e.currentTarget.blur(); // focus styling must not linger across screens
-          onSelect("home");
-        }}
+        onClick={() => onSelect("home")}
       >
         <Icon name="home" size={15} />
       </button>
       {tabs.map((tab) => (
-        <button
+        <div
           key={tab.id}
           className={`tab ${active === tab.id ? "active" : ""}`}
-          title={tab.name}
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onSelect(tab.id);
-          }}
           onAuxClick={(e) => {
             if (e.button === 1) onClose(tab.id);
           }}
         >
-          <span className="tab-name">{tab.name}</span>
-          <span
+          <button
+            className="tab-name"
+            title={tab.name}
+            aria-current={active === tab.id ? "page" : undefined}
+            onClick={() => onSelect(tab.id)}
+          >
+            {tab.name}
+          </button>
+          <button
             className="tab-x"
-            role="button"
             aria-label={`Close ${tab.name}`}
             title="Close tab"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose(tab.id);
-            }}
+            onClick={() => onClose(tab.id)}
           >
-            ✕
-          </span>
-        </button>
+            <Icon name="close" size={13} />
+          </button>
+        </div>
       ))}
-    </div>
+    </nav>
   );
 }

@@ -5,6 +5,11 @@
  */
 
 const PATHS: Record<string, React.ReactNode> = {
+  close: <path d="m6 6 12 12M18 6 6 18" />,
+  lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
+  next: <path d="m9 6 6 6-6 6" />,
+  previous: <path d="m15 6-6 6 6 6" />,
+  plus: <path d="M5 12h14M12 5v14" />,
   zap: <path d="M13 2 4.8 13.2H11L10 22l9.2-11.2H13L13 2Z" />,
   heart: (
     <path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8Z" />

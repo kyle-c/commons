@@ -4,17 +4,20 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { onSignIn, autoJoinForEmail } from "./workspaces";
-import { resolveViewer } from "./access";
+import { randomToken, resolveViewer } from "./access";
+import type { MutationCtx } from "./_generated/server";
 
 const AVATAR_COLORS = ["#f97316", "#22d3ee", "#a78bfa", "#4ade80", "#f472b6", "#facc15", "#60a5fa", "#fb7185"];
 
 // A browser sign-in must complete within this window.
 const AUTH_SESSION_TTL_MS = 10 * 60 * 1000;
 
-function randomToken(bytes: number): string {
-  const buf = new Uint8Array(bytes);
-  crypto.getRandomValues(buf);
-  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+// Clean up a bounded batch during either sign-in flow. Each exchange still
+// checks expiration independently, including before cleanup has run.
+async function discardExpiredAttempts(ctx: MutationCtx, now: number) {
+  const expired = await ctx.db.query("authSessions")
+    .withIndex("by_expiry", q => q.lt("expiresAt", now)).take(16);
+  await Promise.all(expired.map(row => ctx.db.delete(row._id)));
 }
 
 // Google OAuth, authorization-code flow. The app never sees Google credentials:
@@ -47,9 +50,7 @@ export const start = mutation({
     }
     // Opportunistic cleanup: this table only holds in-flight sign-ins.
     const now = Date.now();
-    for (const stale of await ctx.db.query("authSessions").collect()) {
-      if (stale.expiresAt < now || stale.status === "claimed") await ctx.db.delete(stale._id);
-    }
+    await discardExpiredAttempts(ctx, now);
     const state = randomToken(16);
     await ctx.db.insert("authSessions", { state, status: "pending", expiresAt: now + AUTH_SESSION_TTL_MS, linkUserId });
     const params = new URLSearchParams({
@@ -64,38 +65,14 @@ export const start = mutation({
   },
 });
 
-/**
- * Magic-link sign-in (client-friendly: no OAuth apps, no Google/Microsoft
- * account needed). Same gate as Google — the email must already belong to a
- * user (primary or linked) or hold an invite; bootstrap stays Google-only.
- * The app polls auth.status with the returned state, exactly like OAuth.
- */
+/** The email link proves inbox ownership. Account lookup happens on redemption. */
 export const startEmailSignIn = mutation({
   args: { email: v.string() },
   handler: async (ctx, args) => {
     const email = args.email.trim().toLowerCase();
     if (!/.+@.+\..+/.test(email)) return { ok: false as const, reason: "invalid_email" as const };
-    const existingUser = await ctx.db
-      .query("users")
-      .withIndex("by_email", (q) => q.eq("email", email))
-      .unique();
-    const secondary = existingUser
-      ? null
-      : await ctx.db
-          .query("userEmails")
-          .withIndex("by_email", (q) => q.eq("email", email))
-          .unique();
-    const invite =
-      existingUser || secondary
-        ? null
-        : await ctx.db
-            .query("invites")
-            .withIndex("by_email", (q) => q.eq("email", email))
-            .unique();
-    // Open signup: anyone can request a link — clicking it proves they own
-    // the inbox, which is all the verification an email account needs.
-
     const now = Date.now();
+    await discardExpiredAttempts(ctx, now);
     const state = randomToken(16);
     const emailToken = randomToken(24);
     await ctx.db.insert("authSessions", {

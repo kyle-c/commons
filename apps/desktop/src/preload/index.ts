@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type {
   AgentSessionEvent,
+  AgentSessionContext,
   AuthCallback,
   CommonsApi,
   DeepLink,
@@ -74,7 +75,8 @@ const api: CommonsApi = {
   stopAgentSession: (sessionId) => ipcRenderer.invoke("agent-stop", sessionId),
   listAgentSessions: () => ipcRenderer.invoke("agent-list"),
   onAgentEvent: (cb) => {
-    const handler = (_e: unknown, sessionId: string, event: AgentSessionEvent) => cb(sessionId, event);
+    const handler = (_e: unknown, sessionId: string, event: AgentSessionEvent, context: AgentSessionContext) =>
+      cb(sessionId, event, context);
     ipcRenderer.on("agent-event", handler);
     return () => ipcRenderer.removeListener("agent-event", handler);
   },

@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { accessibleProject, requireViewer, resolveViewer } from "./access";
+import { accessibleProject, requireViewer, resolveViewer, visibleProjects } from "./access";
 
 export const heartbeat = mutation({
   args: { userId: v.id("users"), projectId: v.id("projects"), sessionToken: v.optional(v.string()) },
@@ -89,13 +89,15 @@ export const activeByProject = query({
     const viewerId = await resolveViewer(ctx, viewer);
     if (!viewerId) return {};
     const cutoff = Date.now() - 60_000;
-    // presence is bounded by (team members × projects) — small by design.
-    const rows = (await ctx.db.query("presence").collect()).filter((r) => r.lastSeenAt > cutoff);
+    const projects = await visibleProjects(ctx, viewerId);
+    const groups = await Promise.all(projects.map(p => ctx.db.query("presence")
+      .withIndex("by_project_seen", q => q.eq("projectId", p._id).gt("lastSeenAt", cutoff)).collect()));
+    const rows = groups.flat();
+    const ids = [...new Set(rows.map(row => row.userId))];
+    const users = new Map(await Promise.all(ids.map(async id => [id, await ctx.db.get(id)] as const)));
     const result: Record<string, { _id: string; name: string; avatarColor: string; avatarUrl?: string }[]> = {};
     for (const row of rows) {
-      // Access-check per project so presence never leaks across workspaces.
-      if (!(await accessibleProject(ctx, row.projectId, viewerId))) continue;
-      const user = await ctx.db.get(row.userId);
+      const user = users.get(row.userId);
       if (!user) continue;
       (result[row.projectId] ??= []).push({
         _id: user._id,
@@ -115,11 +117,9 @@ export const activeInProject = query({
     const cutoff = Date.now() - 60_000;
     const rows = await ctx.db
       .query("presence")
-      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .withIndex("by_project_seen", q => q.eq("projectId", projectId).gt("lastSeenAt", cutoff))
       .collect();
-    const users = await Promise.all(
-      rows.filter((r) => r.lastSeenAt > cutoff).map((r) => ctx.db.get(r.userId))
-    );
-    return users.filter(Boolean);
+    const users = await Promise.all(rows.map(r => ctx.db.get(r.userId)));
+    return users.flatMap(u => u ? [{ _id: u._id, name: u.name, avatarColor: u.avatarColor, avatarUrl: u.avatarUrl }] : []);
   },
 });

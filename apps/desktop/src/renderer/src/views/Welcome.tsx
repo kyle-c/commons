@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@commons/backend/convex/_generated/api";
 import type { Doc } from "@commons/backend/convex/_generated/dataModel";
@@ -19,7 +19,15 @@ export default function Welcome({ me }: { me: Doc<"users"> }) {
   // card silently skipped the question for every later account on this Mac.
   const [seen, setSeen] = useState(() => localStorage.getItem(`${SEEN_KEY}.${me._id}`) === "1");
   const setOrientation = useMutation(api.users.setOrientation);
-  if (seen || me.orientation) return null;
+  const modal = useRef<HTMLDialogElement>(null);
+  const show = !seen && !me.orientation;
+  useEffect(() => {
+    if (!show || !modal.current) return;
+    const dialog = modal.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [show]);
+  if (!show) return null;
 
   const close = () => {
     localStorage.setItem(`${SEEN_KEY}.${me._id}`, "1");
@@ -31,39 +39,35 @@ export default function Welcome({ me }: { me: Doc<"users"> }) {
   };
 
   return (
-    <div className="overlay-scrim">
-      <div className="overlay-card welcome">
-        <header>
-          <span>Welcome, {me.name.split(" ")[0]} 👋</span>
-        </header>
-        <div className="welcome-body">
-          <p className="welcome-lead">
-            Everything on the canvas is the real product, running live. What brings you here?
-          </p>
-          <div className="welcome-doors">
-            <button className="welcome-door" onClick={() => choose("designer")}>
-              <strong>I design it</strong>
-              <span>Mark up live screens, and ask an agent for working variants.</span>
-            </button>
-            <button className="welcome-door" onClick={() => choose("pm")}>
-              <strong>I steer it</strong>
-              <span>Review the real thing, react in one click, prove it with user tests.</span>
-            </button>
-            <button className="welcome-door" onClick={() => choose("engineer")}>
-              <strong>I build it</strong>
-              <span>Point Commons at a repo and every screen lands live on a shared canvas.</span>
-            </button>
-          </div>
-          <p className="hint">
-            <kbd>?</kbd> shows every shortcut, whoever you are.
-          </p>
-        </div>
-        <div className="welcome-actions">
-          <button className="btn ghost" onClick={close}>
-            Just looking
+    <dialog className="overlay-card welcome" ref={modal} aria-labelledby="welcome-title" onCancel={close}>
+      <header>
+        <span id="welcome-title">Welcome, {me.name.split(" ")[0]} 👋</span>
+      </header>
+      <div className="welcome-body">
+        <p className="welcome-lead">What would you like to do first?</p>
+        <div className="welcome-doors">
+          <button className="welcome-door" onClick={() => choose("designer")}>
+            <strong>Design</strong>
+            <span>Mark up screens and ask an agent to try a variation.</span>
+          </button>
+          <button className="welcome-door" onClick={() => choose("pm")}>
+            <strong>Review</strong>
+            <span>Follow a discussion, leave feedback, or run a user test.</span>
+          </button>
+          <button className="welcome-door" onClick={() => choose("engineer")}>
+            <strong>Build</strong>
+            <span>Connect a repository and bring its screens onto the canvas.</span>
           </button>
         </div>
+        <p className="hint">
+          <kbd>?</kbd> shows every shortcut, whoever you are.
+        </p>
       </div>
-    </div>
+      <div className="welcome-actions">
+        <button className="btn ghost" onClick={close}>
+          Just looking
+        </button>
+      </div>
+    </dialog>
   );
 }

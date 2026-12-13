@@ -4,9 +4,10 @@ import { api } from "@commons/backend/convex/_generated/api";
 import type { Doc, Id } from "@commons/backend/convex/_generated/dataModel";
 import type { DevServerStatus } from "@commons/shared";
 import type { ThreadWithMessages } from "../comments/types";
-import Composer from "../comments/Composer";
+import Composer, { type ReplyDraft } from "../comments/Composer";
 import GuestComposer from "../comments/GuestComposer";
 import { postGuestThread, storedGuestName } from "../lib/guestApi";
+import { reviewOrder, reviewViewport } from "./review";
 import ThreadPanel from "../comments/ThreadPanel";
 import Minimap from "./Minimap";
 import { initials, sessionToken } from "../lib/session";
@@ -67,8 +68,10 @@ interface Props {
   selfHasRepoElsewhere?: boolean;
   /** Teammates (other than the viewer) who have live frames. */
   repoHolderNames?: string[];
-  initialThreadId?: Id<"threads">;
-  initialFrameId?: Id<"frames">;
+  target?: { threadId?: Id<"threads">; frameId?: Id<"frames"> };
+  targetsReady?: boolean;
+  panelHidden?: boolean;
+  onThreadChange?: (id: Id<"threads"> | null) => void;
   /** Bumped per frame when an agent finishes editing — remounts that frame's iframe. */
   frameReloadTokens?: Record<string, number>;
   onSendToAgent?: (thread: ThreadWithMessages) => void;
@@ -664,8 +667,10 @@ export default function CanvasView({
   viewerHasRepo,
   selfHasRepoElsewhere,
   repoHolderNames,
-  initialThreadId,
-  initialFrameId,
+  target,
+  targetsReady = true,
+  panelHidden = false,
+  onThreadChange,
   frameReloadTokens,
   onSendToAgent,
   heatmap,
@@ -673,14 +678,15 @@ export default function CanvasView({
   annotations,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [vp, setVp] = useState<Viewport>(() => savedViewports.get(projectId) ?? { x: 80, y: 80, scale: 0.3 });
+  const viewportKey = `${me?._id ?? "guest"}.${projectId}.${flowEdges ? "flow" : "canvas"}`;
+  const [vp, setVp] = useState<Viewport>(() => savedViewports.get(viewportKey) ?? { x: 80, y: 80, scale: 0.3 });
   const vpRef = useRef(vp);
   vpRef.current = vp;
   useEffect(() => {
     return () => {
-      savedViewports.set(projectId, vpRef.current);
+      savedViewports.set(viewportKey, vpRef.current);
     };
-  }, [projectId]);
+  }, [viewportKey]);
 
   const [commentMode, setCommentMode] = useState(false);
   /**
@@ -717,8 +723,34 @@ export default function CanvasView({
   focusedFrameRef.current = focusedFrame;
   const framesRef = useRef(frames);
   framesRef.current = frames;
-  const [selectedThread, setSelectedThread] = useState<Id<"threads"> | null>(initialThreadId ?? null);
+  const replyDrafts = useRef(new Map<string, ReplyDraft>());
+  const [guestThread, setGuestThread] = useState<Id<"threads"> | null>(target?.threadId ?? null);
+  const selectedThread = onThreadChange ? target?.threadId ?? null : guestThread;
+  const setSelectedThread = (id: Id<"threads"> | null) => {
+    if (onThreadChange) {
+      if (id || target?.threadId) onThreadChange(id);
+    } else {
+      setGuestThread(id);
+      if (id) focusThread(id);
+    }
+  };
+  const selectRef = useRef(setSelectedThread);
+  selectRef.current = setSelectedThread;
+  const byFrame = useMemo(() => new Map(frames.map(f => [f._id, f])), [frames]);
+  const review = useMemo(() => reviewOrder(threads.filter(t => !t.frameId || byFrame.has(t.frameId)), selectedThread),
+    [threads, byFrame, selectedThread]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Optimistic posting: the pin lands the moment you hit Comment; the
+  // mutation catches up behind it. On failure the pin retracts and the
+  // draft stays editable in place.
+  const [pendingPin, setPendingPin] = useState<
+    (Pick<Draft, "frameId" | "fx" | "fy" | "canvasX" | "canvasY"> & { threadId?: string }) | null
+  >(null);
+  useEffect(() => {
+    if (pendingPin?.threadId && threads.some((t) => t._id === pendingPin.threadId)) setPendingPin(null);
+  }, [threads, pendingPin]);
+
+
   // Optimistic frame positions while dragging (and until the mutation round-trips).
   const [localPos, setLocalPos] = useState<Record<string, { x: number; y: number }>>({});
   // Option-drag duplication: a lightweight ghost tracks the cursor in canvas
@@ -759,7 +791,8 @@ export default function CanvasView({
   const deletedStack = useRef<Id<"frames">[]>([]);
   // A restored viewport skips the initial fit — unless a deep link targets
   // a specific frame, which still deserves the centered landing.
-  const didFit = useRef(savedViewports.has(projectId) && !initialFrameId);
+  const didFit = useRef(savedViewports.has(viewportKey));
+  const handled = useRef<Props["target"]>(undefined);
   const [fitRetry, forceRender] = useState(0);
 
   // Multiplayer cursors: broadcast mine (throttled); teammates render in
@@ -969,7 +1002,7 @@ export default function CanvasView({
     if (animate) animateVp(next);
     else setVp(next);
   };
-  const fitToContent = () => fitTo(frames);
+
 
   // "Overview" is a round trip, not a one-way fit: first press shows
   // everything, second press returns to where you were. Any direct
@@ -1044,35 +1077,59 @@ export default function CanvasView({
     fitTo(target, 0.6, false); // first paint lands framed, no glide
   };
 
+  const focusThread = (id: Id<"threads">) => {
+    const el = wrapRef.current;
+    const thread = threads.find(t => t._id === id);
+    if (!el || !thread) return false;
+    const frame = thread.frameId ? byFrame.get(thread.frameId) : undefined;
+    if (thread.frameId && !frame) return false;
+    const point = frame ? framePos(frame) : { x: thread.canvasX ?? 0, y: thread.canvasY ?? 0 };
+    const view = reviewViewport({ width: el.clientWidth, height: el.clientHeight }, point, frame);
+    if (didFit.current) animateVp(view);
+    else setVp(view);
+    return true;
+  };
+
+  // Each explicit selection is a new request, even for the same id. Live
+  // edits and incoming replies must never pull the viewport out of the hand.
   useEffect(() => {
-    if (didFit.current || frames.length === 0 || !wrapRef.current) return;
-    // In the browser web app the stylesheet can land after first render,
-    // leaving the wrap unmeasured — retry until layout is real.
-    if (wrapRef.current.clientWidth < 200 || wrapRef.current.clientHeight < 200) {
-      const timer = setTimeout(() => forceRender((n) => n + 1), 120);
+    const el = wrapRef.current;
+    const jumping = target !== handled.current && !!(target?.threadId || target?.frameId);
+    if (!el || (jumping && !targetsReady) || (!jumping && (didFit.current || !frames.length))) return;
+    if (el.clientWidth < 200 || el.clientHeight < 200) {
+      const timer = setTimeout(() => forceRender(n => n + 1), 120);
       return () => clearTimeout(timer);
     }
-    didFit.current = true;
-    const target = initialFrameId && frames.find((f) => f._id === initialFrameId);
-    if (target) {
-      const el = wrapRef.current;
-      const scale = 0.5;
-      setVp({
-        scale,
-        x: el.clientWidth / 2 - (framePos(target).x + target.width / 2) * scale,
-        y: el.clientHeight / 2 - (framePos(target).y + target.height / 2) * scale,
-      });
-    } else {
-      initialFit();
+    if (jumping) {
+      if (target.threadId && target.threadId === pendingPin?.threadId && !threads.some(t => t._id === target.threadId)) return;
+      handled.current = target;
+      setFocusedFrame(null);
+      setStickerMode(false);
+      setCommentMode(false);
+      const frame = target.frameId && byFrame.get(target.frameId);
+      if (target.threadId && focusThread(target.threadId)) {
+        didFit.current = true;
+        return;
+      }
+      if (frame) {
+        fitTo([frame], 1, didFit.current);
+        didFit.current = true;
+        return;
+      }
+      toast("That selection is unavailable. Choose another screen or discussion.", { tone: "error" });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frames, fitRetry]);
+    if (!didFit.current && frames.length) {
+      initialFit();
+      didFit.current = true;
+    }
+  }, [target, targetsReady, frames, threads, fitRetry, pendingPin?.threadId]);
 
   // Wheel: two-finger pan, pinch/⌘ zoom around the cursor.
   useEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest(".thread-panel, .thread-compose, .guest-composer, .mention-menu, textarea")) return;
       e.preventDefault();
       cancelVpAnimation(); // the hand always wins over a glide
       if (overviewFromRef.current) setOverviewFrom(null);
@@ -1103,13 +1160,14 @@ export default function CanvasView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable) return;
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]") ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable) return;
       if (e.key === "Escape") {
         setCommentMode(false);
         setStickerMode(false);
         setDraft(null);
         setFocusedFrame(null);
-        setSelectedThread(null);
+        selectRef.current(null);
       }
       // Delete the selected frame; ⌘Z / Ctrl+Z peels back the last delete.
       if ((e.key === "Backspace" || e.key === "Delete") && focusedFrameRef.current) {
@@ -1150,7 +1208,7 @@ export default function CanvasView({
   };
 
   const onBackgroundMouseDown = (e: React.MouseEvent) => {
-    if (e.target !== e.currentTarget || e.button !== 0) return;
+    if (e.target !== e.currentTarget || e.button !== 0 || pendingPin) return;
     if (commentMode) {
       const p = screenToCanvas(e.clientX, e.clientY);
       setDraft({ canvasX: p.x, canvasY: p.y, screenX: p.screenX, screenY: p.screenY });
@@ -1274,6 +1332,7 @@ export default function CanvasView({
 
   const onFrameShieldMouseDown = (frame: Doc<"frames">, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (pendingPin) return;
     if (stickerMode) {
       const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
       const fx = (e.clientX - rect.left) / rect.width;
@@ -1302,16 +1361,6 @@ export default function CanvasView({
     }
   };
 
-  // Optimistic posting: the pin lands the moment you hit Comment; the
-  // mutation catches up behind it. On failure the pin retracts and the
-  // composer reopens at the same spot.
-  const [pendingPin, setPendingPin] = useState<
-    (Pick<Draft, "frameId" | "fx" | "fy" | "canvasX" | "canvasY"> & { threadId?: string }) | null
-  >(null);
-  useEffect(() => {
-    if (pendingPin?.threadId && threads.some((t) => t._id === pendingPin.threadId)) setPendingPin(null);
-  }, [threads, pendingPin]);
-
   /**
    * Guest thread creation goes through the token-gated HTTP endpoint instead
    * of the members' mutation. Same optimistic pin, same retract-on-failure;
@@ -1327,7 +1376,6 @@ export default function CanvasView({
       canvasY: draft.canvasY,
     };
     setPendingPin(coords);
-    setDraft(null);
     setCommentMode(false);
     const threadId = await postGuestThread(guestToken, { ...coords, name, body });
     if (!threadId) {
@@ -1335,6 +1383,7 @@ export default function CanvasView({
       return false;
     }
     setPendingPin((p) => (p ? { ...p, threadId } : p));
+    setDraft(null);
     setSelectedThread(threadId as Id<"threads">);
     return true;
   };
@@ -1348,35 +1397,30 @@ export default function CanvasView({
       canvasX: draft.canvasX,
       canvasY: draft.canvasY,
     };
-    const restore = draft;
     setPendingPin(coords);
-    setDraft(null);
     setCommentMode(false);
     try {
       if (!me) return;
       const threadId = await createThread({ projectId, createdBy: me._id, body, mentions, sessionToken: sessionToken(), ...coords });
+      setDraft(null);
       markFirst("comment");
       setPendingPin((p) => (p ? { ...p, threadId } : p));
       setSelectedThread(threadId);
     } catch {
       setPendingPin(null);
-      setDraft(restore);
-      toast("The comment didn't post — check your connection and try again.", { tone: "error" });
+      throw new Error("Comment failed");
     }
   };
 
   const pinPosition = (thread: ThreadWithMessages): { x: number; y: number } | null => {
     if (thread.frameId) {
-      const frame = frames.find((f) => f._id === thread.frameId);
+      const frame = byFrame.get(thread.frameId);
       if (!frame) return null;
       const pos = framePos(frame);
       return { x: pos.x + (thread.fx ?? 0) * frame.width, y: pos.y + (thread.fy ?? 0) * frame.height };
     }
     return { x: thread.canvasX ?? 0, y: thread.canvasY ?? 0 };
   };
-
-  const threadCountForFrame = (frameId: Id<"frames">) =>
-    threads.filter((t) => t.frameId === frameId && !t.resolvedAt).length;
 
   // Stable inputs for the memoized FrameLayer: counts recompute only when
   // threads change; handlers are identity-stable wrappers over refs.
@@ -1398,7 +1442,8 @@ export default function CanvasView({
       setLoadedFrames((prev) => (prev[loadKey] ? prev : { ...prev, [loadKey]: true })),
   }));
 
-  const selected = threads.find((t) => t._id === selectedThread) ?? null;
+  const selected = threads.find(t => t._id === selectedThread && (!t.frameId || byFrame.has(t.frameId))) ?? null;
+  const selectedFrame = selected?.frameId ? byFrame.get(selected.frameId) : undefined;
 
   // Section regions: bounding box of each named section's frames (follows drags).
   const sectionBounds = new Map<string, { minX: number; minY: number; maxX: number; maxY: number }>();
@@ -1606,7 +1651,8 @@ export default function CanvasView({
               }}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={() => setSelectedThread(thread._id)}
-              title={pinName}
+              aria-label={`Open thread from ${pinName}: ${first?.body.slice(0, 90) ?? "Attachment"}`}
+              title={`${pinName}: ${first?.body.slice(0, 160) ?? "Attachment"}`}
             >
               {initials(pinName)}
             </button>
@@ -1672,9 +1718,9 @@ export default function CanvasView({
         <div
           style={{
             position: "absolute",
-            left: Math.min(draft.screenX, (wrapRef.current?.clientWidth ?? 800) - 340),
-            top: Math.min(draft.screenY, (wrapRef.current?.clientHeight ?? 600) - 220),
-            width: 320,
+            left: Math.max(8, Math.min(draft.screenX, (wrapRef.current?.clientWidth ?? 800) - 336)),
+            top: Math.max(8, Math.min(draft.screenY, (wrapRef.current?.clientHeight ?? 600) - 220)),
+            width: "min(320px, calc(100% - 16px))",
             background: "var(--bg-panel)",
             border: "1px solid var(--border-default)",
             borderRadius: "var(--radius-lg)",
@@ -1705,9 +1751,16 @@ export default function CanvasView({
         </div>
       )}
 
-      {selected && (
+      {selected && !panelHidden && (
         <div onMouseDown={(e) => e.stopPropagation()}>
           <ThreadPanel
+            key={selected._id}
+            drafts={replyDrafts.current}
+            location={selectedFrame?.title ?? "Canvas"}
+            position={review.index}
+            total={review.total}
+            onPrevious={() => review.previous && setSelectedThread(review.previous._id)}
+            onNext={() => review.next && setSelectedThread(review.next._id)}
             thread={selected}
             me={me}
             guestToken={guestToken}
@@ -1802,6 +1855,7 @@ export default function CanvasView({
         {canComment && (
           <button
             className={`btn ghost icon-btn ${commentMode ? "active" : ""}`}
+            aria-pressed={commentMode}
             aria-label="Comment"
             title="Comment mode (C)"
             onClick={() => {
@@ -1812,9 +1866,16 @@ export default function CanvasView({
             <Icon name="message" />
           </button>
         )}
+        {me && (
+          <button className="btn ghost discussion-trigger" title="Browse discussions (D)" aria-label={`Browse discussions, ${review.total} open`}
+            onClick={() => window.dispatchEvent(new Event("commons:discussions"))}>
+            <Icon name="list" /><span>{review.total} open</span>
+          </button>
+        )}
         {onReact && (
           <button
             className={`btn ghost icon-btn sticker-toggle ${stickerMode ? "active" : ""}`}
+            aria-pressed={stickerMode}
             aria-label="Sticker mode"
             title="Sticker mode: click to place the selected sticker (S)"
             onClick={() => {
@@ -1841,6 +1902,7 @@ export default function CanvasView({
         )}
         <button
           className={`btn ghost icon-btn ${tidyOn ? "active" : ""}`}
+          aria-pressed={tidyOn}
           aria-label="Tidy view"
           onClick={toggleTidy}
           title={

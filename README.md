@@ -32,6 +32,8 @@ pnpm build
 
 ## What it does
 
+**Project review.** Press `/` on Home to filter by project, workspace, creator, or stack. Use Pinned, Open threads, and Archived to narrow the list. Recent activity puts pins first. Home remembers the current filters and scroll position while you switch tabs. In a project, `⌘K` finds projects, screens, routes, and comments. Press `D` for discussions. Use the arrows in a discussion to step through unresolved threads. Unsent replies stay in memory while that canvas is open.
+
 **Canvas.** Point a project at a local repo and Commons discovers its routes, spawns a dev server on a free port, and puts every screen on an infinite canvas as a live frame. Next.js, Expo, and Vite are auto-discovered; anything else that serves HTTP works via a `commons.json`. A monorepo with more than one app asks which one the project is instead of guessing. Teammates without the repo see the same screens through the project's deployed preview URL.
 
 **Comments.** Threads pinned to a frame at relative coordinates, so they survive re-layout and re-render. @mentions reach an in-app inbox and email. Live cursors and presence while reviewing together.
@@ -46,7 +48,9 @@ pnpm build
 
 **User tests.** Tasks sent as one link; testers use the live app with no account. Success rates, times, paths, and click heatmaps come back onto the canvas. Real visitors can be recruited with a script tag.
 
-**Sharing.** Share links open the same canvas for people with no account, who can read and comment with just a name. Invites sent from a project's Share menu carry the project: the email says what Commons is, opens in the browser with no install, and lands the invitee on that canvas.
+**Sharing.** An app link requires project access. A project creator can enable a guest link for viewing and commenting without an account. Copying a link while a thread is selected takes the recipient to that discussion. The guest link grants access to the entire shared canvas, even for a private project. Revoke it separately to stop guest access.
+
+**Archiving.** Members with access can archive and restore projects. Archiving pauses guest access. Restoring resumes it unless the link was revoked. Permanent deletion requires an archived project, current access, and the project or workspace creator role.
 
 **GitHub App.** Connect once and deploy events fill in preview URLs, infer the per-branch draft preview pattern, and refresh snapshots when production deploys. Repos with no project yet become projects on their own the next time they deploy to production — landing in the connected team workspace, attributed to whoever connected GitHub, refused rather than guessed when the workspace would be ambiguous, and never recreated after a human archives or deletes one.
 

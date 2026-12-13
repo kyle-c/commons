@@ -134,6 +134,20 @@ export default function WorkspacesMenu({ me }: { me: Doc<"users"> }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   useClickOutside(wrapRef, () => setOpen(false), open);
 
+  useEffect(() => {
+    const showGithub = (event: Event) => {
+      setEditing({ id: (event as CustomEvent<string>).detail, field: "github" });
+      setOpen(true);
+    };
+    window.addEventListener("commons:github", showGithub);
+    return () => window.removeEventListener("commons:github", showGithub);
+  }, []);
+  useEffect(() => {
+    if (open && editing?.field === "github" && workspaces) {
+      wrapRef.current?.querySelector(".ws-github")?.scrollIntoView({ block: "nearest" });
+    }
+  }, [editing, open, workspaces]);
+
   const submitCreate = async () => {
     const result = await createWorkspace({
       userId: me._id,

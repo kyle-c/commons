@@ -4,7 +4,7 @@ import { api } from "@commons/backend/convex/_generated/api";
 import { makeThumb, uploadBlob } from "../lib/thumbs";
 import type { Doc, Id } from "@commons/backend/convex/_generated/dataModel";
 import type { AgentSessionEvent, AgentSessionInfo, DevServerStatus, GitRepoStatus } from "@commons/shared";
-import { buildDeepLink } from "@commons/shared";
+import SharePopover from "./SharePopover";
 import type { Nav } from "../App";
 import type { ThreadWithMessages } from "../comments/types";
 import CanvasView from "../canvas/CanvasView";
@@ -16,6 +16,7 @@ import WorkspacesMenu from "./WorkspacesMenu";
 import Team from "./Team";
 import AgentPanel, { type PanelSession } from "../agents/AgentPanel";
 import NarrationPanel from "./NarrationPanel";
+import CommandPalette from "./CommandPalette";
 import { useAgentSessions, type AgentResultEvent } from "../agents/useAgentSessions";
 import { getConvexUrl, initials, sessionToken, timeAgo } from "../lib/session";
 import { toast } from "../lib/toast";
@@ -697,248 +698,6 @@ function CompareDraft({
   );
 }
 
-/**
- * The titlebar's one loud control. Everyone gets the links (app deep link,
- * web link when minted); the creator additionally controls visibility,
- * members, web-link minting, and workspace.
- */
-function SharePopover({
-  project,
-  me,
-  users,
-  nav,
-  open,
-  onOpenChange,
-}: {
-  project: Doc<"projects">;
-  me: Doc<"users">;
-  users: Doc<"users">[];
-  nav: Extract<Nav, { screen: "project" }>;
-  /** Controlled by ProjectView so it shares the one-surface-at-a-time slot. */
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const setOpen = onOpenChange;
-  const setVisibility = useMutation(api.projects.setVisibility);
-  const setMembers = useMutation(api.projects.setMembers);
-  const moveProject = useMutation(api.workspaces.moveProject);
-  const setShareToken = useMutation(api.projects.setShareToken);
-  const [copied, setCopied] = useState<"app" | "web" | null>(null);
-  const invite = useMutation(api.invites.create);
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteNote, setInviteNote] = useState<string | null>(null);
-  const sendInvite = async () => {
-    const email = inviteEmail.trim();
-    if (!email) return;
-    const result = await invite({
-      email,
-      invitedBy: me._id,
-      projectId: project._id,
-      sessionToken: sessionToken(),
-    }).catch(() => ({ ok: false as const, reason: "invalid_email" as const }));
-    if (result.ok) {
-      markFirst("invite");
-      setInviteNote(`Invited — the email links straight to ${project.name}.`);
-      setInviteEmail("");
-    } else {
-      setInviteNote(
-        result.reason === "already_member"
-          ? "They already have an account — @mention them instead."
-          : result.reason === "already_invited"
-            ? "Already invited. The email is on its way."
-            : "That doesn't look like an email address."
-      );
-    }
-  };
-  const isCreator = project.createdBy === me._id;
-  const myWorkspaces = useQuery(
-    api.workspaces.mine,
-    open && isCreator ? { userId: me._id, sessionToken: sessionToken() } : "skip"
-  );
-  const wrapRef = useRef<HTMLDivElement>(null);
-  useClickOutside(wrapRef, () => setOpen(false), open);
-  const publicSite = usePublicSiteUrl();
-  const shareUrl = project.shareToken ? `${publicSite}/g/${project.shareToken}` : null;
-
-  const copy = (kind: "app" | "web", text: string) => {
-    void navigator.clipboard.writeText(text);
-    markFirst("share");
-    setCopied(kind);
-    setTimeout(() => setCopied(null), 1500);
-  };
-
-  const memberIds = project.memberIds ?? [];
-  const isPrivate = project.visibility === "private";
-  const toggleMember = (userId: Id<"users">) => {
-    const next = memberIds.includes(userId) ? memberIds.filter((id) => id !== userId) : [...memberIds, userId];
-    void setMembers({ projectId: project._id, userId: me._id, sessionToken: sessionToken(), memberIds: next });
-  };
-
-  return (
-    <div style={{ position: "relative" }} ref={wrapRef}>
-      {/* The project chrome's one ember action, labelled like the site's calls
-          to action; it stays pressed while the popover is open. */}
-      <button
-        className="btn primary share-btn"
-        aria-expanded={open}
-        title={isPrivate ? "Private — only you and added members" : "Share this project"}
-        onClick={() => setOpen(!open)}
-      >
-        <Icon name="share" />
-        Share
-      </button>
-      {open && (
-        <div className="titlebar-popover">
-          <PopSection label="Links" />
-          <button
-            className="link-row"
-            onClick={() =>
-              copy("app", buildDeepLink({ projectId: nav.projectId, view: nav.view, threadId: nav.threadId }))
-            }
-          >
-            <Icon name={copied === "app" ? "check" : "link"} />
-            <span className="lr-text">
-              <span className="lr-title">{copied === "app" ? "Copied" : "Copy app link"}</span>
-              <span className="lr-sub">Opens in Commons. Teammates only.</span>
-            </span>
-          </button>
-          {shareUrl ? (
-            <div className="link-row" role="button" tabIndex={0} onClick={() => copy("web", shareUrl)}>
-              <Icon name={copied === "web" ? "check" : "link"} />
-              <span className="lr-text">
-                <span className="lr-title">{copied === "web" ? "Copied" : "Copy web link"}</span>
-                <span className="lr-sub">Read-only canvas for anyone. No install.</span>
-              </span>
-              {isCreator && (
-                <button
-                  className="btn ghost quiet-action"
-                  title="The link stops working immediately"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void setShareToken({ projectId: project._id, userId: me._id, sessionToken: sessionToken(), enable: false });
-                  }}
-                >
-                  Revoke
-                </button>
-              )}
-            </div>
-          ) : isCreator ? (
-            <button
-              className="link-row"
-              onClick={() => void setShareToken({ projectId: project._id, userId: me._id, sessionToken: sessionToken(), enable: true })}
-            >
-              <Icon name="share" />
-              <span className="lr-text">
-                <span className="lr-title">Create web link</span>
-                <span className="lr-sub">Read-only canvas for anyone. No install.</span>
-              </span>
-            </button>
-          ) : (
-            <div className="hint" style={{ padding: "0 14px 8px" }}>
-              No web link yet. The project's creator can mint one here.
-            </div>
-          )}
-          <PopSection label="Invite" />
-          <div className="reveal-form" style={{ paddingTop: 0 }}>
-            {/* ID-11: an invite sent from here carries this project — the
-                email deep-links into this canvas and acceptance lands in its
-                workspace, so "come see this" is one send, not a tour. */}
-            <div className="reveal-form-row">
-              <input
-                placeholder="teammate@company.com"
-                value={inviteEmail}
-                onChange={(e) => {
-                  setInviteEmail(e.target.value);
-                  setInviteNote(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void sendInvite();
-                }}
-              />
-              <button className="btn" disabled={!inviteEmail.trim()} onClick={() => void sendInvite()}>
-                Invite
-              </button>
-            </div>
-            {inviteNote && <span className="hint">{inviteNote}</span>}
-          </div>
-          {isCreator && (
-            <>
-              <PopSection label="Access" />
-              <div style={{ padding: "0 14px 10px" }}>
-                <div className="seg" style={{ display: "flex", marginBottom: 8 }}>
-                  <button
-                    className={!isPrivate ? "on" : ""}
-                    style={{ flex: 1 }}
-                    onClick={() => setVisibility({ projectId: project._id, userId: me._id, sessionToken: sessionToken(), visibility: "team" })}
-                  >
-                    Team
-                  </button>
-                  <button
-                    className={isPrivate ? "on" : ""}
-                    style={{ flex: 1 }}
-                    onClick={() => setVisibility({ projectId: project._id, userId: me._id, sessionToken: sessionToken(), visibility: "private" })}
-                  >
-                    Private
-                  </button>
-                </div>
-                {isPrivate ? (
-                  <>
-                    <div className="hint" style={{ marginBottom: 6 }}>
-                      Members can see the project and be @mentioned:
-                    </div>
-                    {users
-                      .filter((u) => u._id !== me._id)
-                      .map((u) => (
-                        <label key={u._id} className="member-row">
-                          <input
-                            type="checkbox"
-                            checked={memberIds.includes(u._id)}
-                            onChange={() => toggleMember(u._id)}
-                          />
-                          <span className="avatar" style={{ background: u.avatarColor }}>
-                            {u.avatarUrl ? <img src={u.avatarUrl} alt="" /> : initials(u.name)}
-                          </span>
-                          {u.name}
-                        </label>
-                      ))}
-                  </>
-                ) : (
-                  <div className="hint">Everyone in this workspace can see and comment.</div>
-                )}
-              </div>
-              {myWorkspaces && myWorkspaces.length > 1 && (
-                <div className="field-row">
-                  <span className="hint">Workspace</span>
-                  <span className="select-wrap">
-                    <select
-                      value={project.workspaceId ?? ""}
-                      onChange={(e) =>
-                        void moveProject({
-                          projectId: project._id,
-                          workspaceId: e.target.value as Id<"workspaces">,
-                          userId: me._id,
-                          sessionToken: sessionToken(),
-                        })
-                      }
-                    >
-                      {myWorkspaces.map((w) => (
-                        <option key={w._id} value={w._id}>
-                          {w.name}
-                          {w.kind === "personal" ? " (just you)" : ` (${w.members.length} members)`}
-                        </option>
-                      ))}
-                    </select>
-                  </span>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 interface Props {
   me: Doc<"users">;
   nav: Extract<Nav, { screen: "project" }>;
@@ -956,7 +715,8 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   const project = useQuery(api.projects.get, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() });
   const framesQuery = useQuery(api.projects.frames, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() });
   const frames = framesQuery ?? [];
-  const threads = useQuery(api.comments.threadsForProject, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() }) ?? [];
+  const threadsQuery = useQuery(api.comments.threadsForProject, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() });
+  const threads = threadsQuery ?? [];
   const users = useQuery(api.workspaces.membersForProject, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() }) ?? [];
   const activeUsers = useQuery(api.presence.activeInProject, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() }) ?? [];
   const heartbeat = useMutation(api.presence.heartbeat);
@@ -1105,6 +865,14 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   // a layered left-to-right graph. Only queried while the view is open.
   // State frames (Flow v2) live only in the flow view; keep them off the
   // canvas and prototype so those stay the app's real routes.
+  // Home, Inbox and external links only know the thread id. A state
+  // captured in a flow has no counterpart on the ordinary canvas.
+  const targetFrame = nav.threadId ? threadsQuery?.find(t => t._id === nav.threadId)?.frameId : nav.frameId;
+  const needsFlow = nav.view === "canvas" && !!targetFrame &&
+    framesQuery?.some(f => f._id === targetFrame && f.kind === "state");
+  useEffect(() => {
+    if (needsFlow) setNav({ ...nav, view: "flow" });
+  }, [needsFlow, nav, setNav]);
   const canvasFrames = useMemo(() => frames.filter((f) => f.kind !== "state"), [frames]);
   const flowProposals = useQuery(
     api.flows.proposals,
@@ -1421,11 +1189,12 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   // "Since you were last here" (#4) — one glance instead of hunting for what
   // changed. Snapshot the first non-null result so live churn doesn't mutate
   // the strip while it's being read; dismiss lasts for this project visit.
-  const catchUpLive = useQuery(api.projects.catchUp, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() });
+  const [caughtUp, setCaughtUp] = useState(false);
+  const catchUpLive = useQuery(api.projects.catchUp, caughtUp ? "skip" : { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() });
   const [catchUp, setCatchUpSnapshot] = useState<typeof catchUpLive>(undefined);
   const [catchUpDismissed, setCatchUpDismissed] = useState(false);
   useEffect(() => {
-    if (catchUpLive && catchUp === undefined) setCatchUpSnapshot(catchUpLive);
+    if (catchUpLive && catchUp === undefined) { setCatchUpSnapshot(catchUpLive); setCaughtUp(true); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [catchUpLive]);
 
@@ -1472,6 +1241,10 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   // And the mirror: a global menu opening closes this component's surfaces.
   useSurfaceExclusivity("project-setting", openSetting !== null, () => setOpenSettingRaw(null));
   useSurfaceExclusivity("project-panel", sidePanel !== null, () => setSidePanelRaw(null));
+  const selectThread = (threadId: Id<"threads"> | null) => {
+    if (threadId) setSidePanel(null);
+    setNav({ ...nav, frameId: undefined, threadId: threadId ?? undefined });
+  };
   const toggleSidePanel = (panel: SidePanel) =>
     setSidePanel(sidePanelRef.current === panel ? null : panel);
   // Approved annotations back the canvas Notes layer; drafts stay in the panel.
@@ -1503,41 +1276,7 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   // Mirrored sessions are the source of truth for the panel (whole team sees them).
   const convexSessions = useQuery(api.agentSessions.forProject, { projectId: nav.projectId, userId: me._id, sessionToken: sessionToken() }) ?? [];
   const createAgentSession = useMutation(api.agentSessions.create);
-  const appendAgentEvent = useMutation(api.agentSessions.appendEvent);
-
-  // Convex session id ↔ local (main-process) session id, host side only.
-  const [mirrorMap, setMirrorMap] = useState<Record<string, string>>({}); // convexId → localId
-  const convexIdByLocal = useRef<Record<string, string>>({});
-  const mirrorQueue = useRef<Promise<unknown>>(Promise.resolve());
-
-  const rememberMapping = (localId: string, convexId: string) => {
-    convexIdByLocal.current[localId] = convexId;
-    setMirrorMap((prev) => ({ ...prev, [convexId]: localId }));
-  };
-
-  // Rebuild the mapping after a renderer reload — main-process sessions survive it.
-  useEffect(() => {
-    if (!window.commons) return;
-    window.commons.listAgentSessions().then((list) => {
-      for (const info of list) {
-        if (info.context.mirrorSessionId) rememberMapping(info.sessionId, info.context.mirrorSessionId);
-      }
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Host side: forward every local agent event into Convex, in order.
-  useEffect(() => {
-    if (!window.commons) return;
-    return window.commons.onAgentEvent((localId, event) => {
-      const convexId = convexIdByLocal.current[localId];
-      if (!convexId) return;
-      mirrorQueue.current = mirrorQueue.current
-        .then(() => appendAgentEvent({ sessionId: convexId as Id<"agentSessions">, event }))
-        .catch((err) => console.error("agent event mirror failed", err));
-    });
-  }, [appendAgentEvent]);
-
+  const recordAgentEvent = useMutation(api.agentSessions.appendEvent);
   const postAgentReply = useMutation(api.comments.postAgentReply);
   const generateUploadUrl = useMutation(api.comments.generateUploadUrl);
   const saveFrameSnapshot = useMutation(api.projects.saveFrameSnapshot);
@@ -1674,33 +1413,8 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
     if (session.context.projectId !== nav.projectId) return;
     if (!event.ok) return;
 
-    // Close the loop where the feedback started: the host posts the agent's
-    // summary back to the originating thread.
-    if (session.context.threadId) {
-      const summary = event.summary.length > 1000 ? `${event.summary.slice(0, 997)}…` : event.summary;
-      const files = event.editedFiles.length > 0 ? `\n\nChanged: ${event.editedFiles.join(", ")}` : "";
-      const draftRoute = session.context.routePath ?? "";
-      const draftNote = event.draft
-        ? `\n\nDraft branch: ${event.draft.branch}${
-            event.draft.previewUrl ? `\nView draft: ${event.draft.previewUrl}${draftRoute}` : ""
-          }${
-            event.draft.compareUrl
-              ? `\nShip it: ${event.draft.compareUrl}`
-              : event.draft.committed && !event.draft.pushed
-                ? "\n(committed locally — push failed, ask the host to check git credentials)"
-                : ""
-          }`
-        : "";
-      void postAgentReply({
-        threadId: session.context.threadId as Id<"threads">,
-        hostUserId: me._id,
-        sessionToken: sessionToken(),
-        body: `⚡ Agent finished: ${summary}${files}${draftNote}`,
-      }).catch((err) => console.error("agent thread reply failed", err));
-
-      if (event.draft?.previewUrl && event.editedFiles.length > 0) {
-        postBeforeAfter(session, event.draft.previewUrl);
-      }
+    if (session.context.threadId && event.draft?.previewUrl && event.editedFiles.length > 0) {
+      postBeforeAfter(session, event.draft.previewUrl);
     }
 
     // Draft edits live on their branch, not in the local tree — no reload.
@@ -1714,7 +1428,8 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
     });
   };
 
-  const agentControl = useAgentSessions(handleAgentResult);
+  const agentControl = useAgentSessions(me._id, handleAgentResult);
+  const { mirrorMap } = agentControl;
   const runningCount = convexSessions.filter((s) => s.status === "running" || s.status === "starting").length;
 
   useEffect(
@@ -1744,36 +1459,52 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   }) => {
     const draftMode = !!project?.gitRemote;
     if (!draftMode && !repoPath) return;
-    const mirrorId = await createAgentSession({
-      projectId: nav.projectId,
-      hostUserId: me._id,
-      adapter: "claude-code",
-      title: opts.title,
-      threadId: opts.threadId,
-      frameId: opts.frameId,
-      routePath: opts.routePath,
-    });
-    const info = await agentControl.start({
-      ...(draftMode
-        ? {
-            gitRemote: project!.gitRemote,
-            draftSlug: opts.draftSlug ?? slugify(opts.title),
-            branchPreviewPattern: project!.branchPreviewPattern,
-          }
-        : { repoPath: repoPath! }),
-      prompt: opts.prompt,
-      title: opts.title,
-      context: {
+    const token = sessionToken();
+    let mirrorId: Id<"agentSessions"> | undefined;
+    try {
+      mirrorId = await createAgentSession({
         projectId: nav.projectId,
+        hostUserId: me._id,
+        hostMachineId: machineId ?? undefined,
+        sessionToken: token,
+        adapter: "claude-code",
+        title: opts.title,
         threadId: opts.threadId,
         frameId: opts.frameId,
         routePath: opts.routePath,
-        mirrorSessionId: mirrorId,
-      },
-    });
-    rememberMapping(info.sessionId, mirrorId);
+      });
+      await agentControl.start({
+        ...(draftMode
+          ? {
+              gitRemote: project!.gitRemote,
+              draftSlug: opts.draftSlug ?? slugify(opts.title),
+              branchPreviewPattern: project!.branchPreviewPattern,
+            }
+          : { repoPath: repoPath! }),
+        prompt: opts.prompt,
+        title: opts.title,
+        context: {
+          projectId: nav.projectId,
+          threadId: opts.threadId,
+          frameId: opts.frameId,
+          routePath: opts.routePath,
+          mirrorSessionId: mirrorId,
+          hostUserId: me._id,
+        },
+      });
+    } catch {
+      const message = "The agent couldn’t start. Check your repository access and connection, then try again.";
+      toast(message, { tone: "error" });
+      if (mirrorId) {
+        void recordAgentEvent({
+          sessionId: mirrorId, sessionToken: token,
+          event: { type: "status", status: "error", error: message },
+        }).catch(() => {});
+      }
+      return;
+    }
     setActiveAgentSessionId(mirrorId);
-    setSidePanel("agents"); // was after the return — local sessions never opened the panel
+    setSidePanel("agents");
     return mirrorId;
   };
 
@@ -1923,15 +1654,15 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   const activePanelId = activeAgentSessionId ?? convexSessions[0]?._id ?? null;
   const transcript = (useQuery(
     api.agentSessions.events,
-    activePanelId ? { sessionId: activePanelId as Id<"agentSessions">, userId: me._id, sessionToken: sessionToken() } : "skip"
+    sidePanel === "agents" && activePanelId ? { sessionId: activePanelId as Id<"agentSessions">, userId: me._id, sessionToken: sessionToken() } : "skip"
   ) ?? []) as AgentSessionEvent[];
 
   const projectName = project?.name;
   useEffect(() => {
     if (!projectName) return;
-    pushRecent(nav.projectId, projectName);
+    pushRecent(me._id, nav.projectId, projectName);
     onProjectName?.(nav.projectId, projectName);
-    window.commons?.setMenuRecents(getRecents());
+    window.commons?.setMenuRecents(getRecents(me._id));
     // Window title carries the project, so the Window menu and Mission
     // Control show which Commons window is which.
     document.title = `${projectName} · Commons`;
@@ -1942,10 +1673,12 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
 
   // Presence heartbeat while the project is open.
   useEffect(() => {
-    heartbeat({ userId: me._id, projectId: nav.projectId, sessionToken: sessionToken() });
-    const interval = setInterval(() => heartbeat({ userId: me._id, projectId: nav.projectId, sessionToken: sessionToken() }), 15_000);
+    if (!project?._id) return;
+    const beat = () => void heartbeat({ userId: me._id, projectId: nav.projectId, sessionToken: sessionToken() }).catch(() => {});
+    beat();
+    const interval = setInterval(beat, 15_000);
     return () => clearInterval(interval);
-  }, [me._id, nav.projectId, heartbeat]);
+  }, [me._id, nav.projectId, heartbeat, project?._id]);
 
   // Start the dev server for local code projects and track its status.
   useEffect(() => {
@@ -2021,7 +1754,21 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repoPath, framesQuery]);
 
-  if (!project) return <div className="center-screen hint">Loading project…</div>;
+  if (!project) return (
+    <div className="app">
+      <div className="titlebar">{tabStrip}</div>
+      {project === undefined ? <div className="center-screen hint">Loading project…</div> : (
+        <main className="center-screen">
+          <div className="empty-hero">
+            <h2>Project unavailable</h2>
+            <p className="hint">It may have been deleted, or you may need to ask a teammate for access.</p>
+            <button className="btn primary" onClick={() => setNav({ screen: "home" })}>Back to projects</button>
+          </div>
+        </main>
+      )}
+      <CommandPalette me={me} setNav={setNav} />
+    </div>
+  );
 
   // On private projects only members can be @mentioned (the backend enforces
   // this too — the composer just shouldn't offer names that would be dropped).
@@ -2038,6 +1785,7 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
 
   return (
     <div className="app">
+      <CommandPalette me={me} setNav={setNav} projectId={nav.projectId} frames={framesQuery} threads={threadsQuery} />
       {/* Row 1 is app chrome, identical to home: tabs left, the global
           cluster right. Everything project-scoped lives on the subnav. */}
       <div className="titlebar">
@@ -2046,7 +1794,7 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
         <button
           className="btn ghost icon-btn"
           aria-label="Search"
-          title="Jump to project (⌘K)"
+          title="Find projects, screens and discussions (⌘K)"
           onClick={() => window.dispatchEvent(new Event("commons:palette"))}
         >
           <Icon name="search" />
@@ -2089,7 +1837,7 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
               title="Canvas: every screen, comments, notes"
               onClick={() => {
                 setDeviceMenuOpen(false);
-                setNav({ ...nav, view: "canvas" });
+                setNav({ screen: "project", projectId: nav.projectId, view: "canvas" });
               }}
             >
               <Icon name="frames" />
@@ -3003,11 +2751,14 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
             mentionUsers={mentionUsers}
             devStatus={{ state: "stopped" }}
             previewUrl={null}
+            target={nav}
+            targetsReady={!!framesQuery && !!threadsQuery && !!flowPos}
+            onThreadChange={selectThread} panelHidden={!!sidePanel}
             positionOverride={flowPos}
             onDeleteFlowEdge={(edgeId) =>
-            void deleteFlowEdge({ edgeId: edgeId as Id<"flowEdges">, userId: me._id, sessionToken: sessionToken() }).catch(() => {})
-          }
-          flowEdges={flowEdges ?? []}
+              void deleteFlowEdge({ edgeId: edgeId as Id<"flowEdges">, userId: me._id, sessionToken: sessionToken() }).catch(() => {})
+            }
+            flowEdges={flowEdges ?? []}
             onSendToAgent={repoPath || project.gitRemote ? sendThreadToAgent : undefined}
           />
         </>
@@ -3025,12 +2776,13 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
           selfHasRepoElsewhere={!repoPath && selfHasRepoElsewhere}
           repoHolderNames={holderNames}
           onFixFigma={project.figmaFileKey ? () => setOpenSetting("figma") : undefined}
-          initialThreadId={nav.threadId}
-          initialFrameId={nav.frameId}
+          target={nav}
+          targetsReady={!!framesQuery && !!threadsQuery && !needsFlow}
+          onThreadChange={selectThread} panelHidden={!!sidePanel}
           frameReloadTokens={frameReloadTokens}
           onSendToAgent={repoPath || project.gitRemote ? sendThreadToAgent : undefined}
           webLinkBase={
-            project.shareToken
+            project.shareToken && !project.archivedAt
               ? `${publicSite}/g/${project.shareToken}`
               : undefined
           }

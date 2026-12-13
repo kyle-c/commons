@@ -75,9 +75,46 @@ export async function canAccessProject(
   } else if (project.createdBy !== userId) {
     return false;
   }
-  if (!project.visibility || project.visibility === "team") return true;
-  if (!userId) return false;
-  return project.createdBy === userId || (project.memberIds ?? []).includes(userId);
+  return !!userId && visibleToMember(project, userId);
+}
+
+/** Use only after establishing membership (or ownership of a legacy project). */
+function visibleToMember(project: Doc<"projects">, userId: Id<"users">): boolean {
+  return project.visibility !== "private" || project.createdBy === userId || !!project.memberIds?.includes(userId);
+}
+
+/** Only evaluate after checking project access. Archive and restore stay collaborative. */
+export function canDeleteProject(
+  project: Pick<Doc<"projects">, "createdBy">,
+  workspaceCreator: Id<"users"> | undefined,
+  viewerId: Id<"users">
+): boolean {
+  return project.createdBy === viewerId || workspaceCreator === viewerId;
+}
+
+/** Read only the viewer's workspaces, including their pre-workspace projects. */
+export async function visibleProjects(ctx: QueryCtx, userId: Id<"users">) {
+  const memberships = await ctx.db.query("workspaceMembers").withIndex("by_user", q => q.eq("userId", userId)).collect();
+  const workspaceIds = [...new Set(memberships.map(m => m.workspaceId))];
+  const groups = await Promise.all([
+    ...workspaceIds.map(id => ctx.db.query("projects")
+      .withIndex("by_workspace_creator", q => q.eq("workspaceId", id)).collect()),
+    ctx.db.query("projects").withIndex("by_workspace_creator", q =>
+      q.eq("workspaceId", undefined).eq("createdBy", userId)).collect(),
+  ]);
+  return groups.flat().filter(project => visibleToMember(project, userId));
+}
+
+export async function requireProjectTargets(ctx: QueryCtx, args: {
+  projectId: Id<"projects">; frameId?: Id<"frames">; threadId?: Id<"threads">;
+}) {
+  if (args.frameId) {
+    const frame = await ctx.db.get(args.frameId);
+    if (!frame || frame.deletedAt || frame.projectId !== args.projectId) throw new Error("Screen unavailable");
+  }
+  if (args.threadId && (await ctx.db.get(args.threadId))?.projectId !== args.projectId) {
+    throw new Error("Thread unavailable");
+  }
 }
 
 /** The project if it exists and the user may see it, else null. */
@@ -96,8 +133,9 @@ export async function filterMentions(
   project: Doc<"projects">,
   mentions: Id<"users">[]
 ): Promise<Id<"users">[]> {
-  const allowed = await Promise.all(mentions.map((id) => canAccessProject(ctx, project, id)));
-  return mentions.filter((_, i) => allowed[i]);
+  const unique = [...new Set(mentions)];
+  const allowed = await Promise.all(unique.map((id) => canAccessProject(ctx, project, id)));
+  return unique.filter((_, i) => allowed[i]);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { accessibleProject, requireProjectAccess, requireViewer, resolveViewer } from "./access";
+import { accessibleProject, requireProjectTargets, requireViewer, resolveViewer } from "./access";
 
 // Agent sessions execute on the host's machine (Electron main process); the
 // host mirrors every AgentSessionEvent here so the whole team can watch live.
@@ -9,6 +9,7 @@ export const create = mutation({
   args: {
     projectId: v.id("projects"),
     hostUserId: v.id("users"),
+    hostMachineId: v.optional(v.string()),
     adapter: v.string(),
     title: v.string(),
     threadId: v.optional(v.id("threads")),
@@ -17,7 +18,11 @@ export const create = mutation({
     sessionToken: v.optional(v.string()),
   },
   handler: async (ctx, { sessionToken, ...session }) => {
-    await requireProjectAccess(ctx, session.projectId, { userId: session.hostUserId, sessionToken });
+    const viewer = await requireViewer(ctx, { sessionToken });
+    if (viewer !== session.hostUserId || !(await accessibleProject(ctx, session.projectId, viewer))) {
+      throw new Error("Only the signed-in host can start a session");
+    }
+    await requireProjectTargets(ctx, session);
     return await ctx.db.insert("agentSessions", { ...session, status: "starting", editedFiles: [] });
   },
 });
@@ -85,9 +90,10 @@ export const appendEvent = mutation({
   handler: async (ctx, { sessionId, event, ...viewer }) => {
     const session = await ctx.db.get(sessionId);
     if (!session) return;
-    // Agent transcripts land in threads and on the canvas, so only someone
-    // who can see the project may append to one.
-    await requireProjectAccess(ctx, session.projectId, viewer);
+    const viewerId = await requireViewer(ctx, viewer);
+    if (session.runner || viewerId !== session.hostUserId || !(await accessibleProject(ctx, session.projectId, viewerId))) {
+      throw new Error("Only the local host can update this session");
+    }
     await ctx.db.insert("agentEvents", { sessionId, event });
     if (event.type === "status") {
       await ctx.db.patch(sessionId, { status: event.status, error: event.error });
@@ -105,14 +111,15 @@ export const forProject = query({
     const sessions = await ctx.db
       .query("agentSessions")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .order("desc")
       .collect();
-    sessions.sort((a, b) => b._creationTime - a._creationTime);
     return await Promise.all(
       sessions.map(async (s) => {
         // runToken is the cloud runner's write credential; it must never
         // reach a client, member or not.
-        const { runToken: _stripped, ...safe } = s;
-        return { ...safe, host: await ctx.db.get(s.hostUserId) };
+        const { runToken: _stripped, hostMachineId: _machine, ...safe } = s;
+        const host = await ctx.db.get(s.hostUserId);
+        return { ...safe, host: host && { _id: host._id, name: host.name } };
       })
     );
   },
@@ -124,10 +131,11 @@ export const forProject = query({
 export const reconcileHost = mutation({
   args: {
     hostUserId: v.id("users"),
+    hostMachineId: v.optional(v.string()),
     activeMirrorIds: v.array(v.id("agentSessions")),
     sessionToken: v.optional(v.string()),
   },
-  handler: async (ctx, { activeMirrorIds, hostUserId, sessionToken }) => {
+  handler: async (ctx, { activeMirrorIds, hostUserId, hostMachineId, sessionToken }) => {
     // Only a host reconciles its own sessions.
     const viewerId = await requireViewer(ctx, { userId: hostUserId, sessionToken });
     const alive = new Set(activeMirrorIds);
@@ -136,7 +144,7 @@ export const reconcileHost = mutation({
       .withIndex("by_host", (q) => q.eq("hostUserId", viewerId))
       .collect();
     for (const session of sessions) {
-      if (alive.has(session._id)) continue;
+      if (session.runner || session.hostMachineId !== hostMachineId || alive.has(session._id)) continue;
       if (session.status !== "starting" && session.status !== "running") continue;
       await ctx.db.patch(session._id, { status: "stopped", error: "Host went offline mid-session." });
       await ctx.db.insert("agentEvents", {

@@ -4,6 +4,7 @@ import { app } from "electron";
 import type {
   AgentDraftInfo,
   AgentSessionEvent,
+  AgentSessionContext,
   AgentSessionInfo,
   AgentSessionStatus,
   AgentStartOptions,
@@ -13,7 +14,7 @@ import type { AgentAdapter, AgentTurnHandle } from "./adapter";
 import { claudeAdapter } from "./claudeAdapter";
 import * as gitOps from "../gitOps";
 
-type EventListener = (sessionId: string, event: AgentSessionEvent) => void;
+type EventListener = (sessionId: string, event: AgentSessionEvent, context: AgentSessionContext) => void;
 
 interface DraftState {
   gitRemote: string;
@@ -59,7 +60,8 @@ export function onEvent(listener: EventListener): () => void {
 }
 
 function emit(sessionId: string, event: AgentSessionEvent): void {
-  for (const listener of listeners) listener(sessionId, event);
+  const context = sessions.get(sessionId)?.info.context ?? {};
+  for (const listener of listeners) listener(sessionId, event, context);
 }
 
 function setStatus(session: ManagedSession, status: AgentSessionStatus, error?: string): void {

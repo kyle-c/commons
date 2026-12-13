@@ -261,10 +261,13 @@ http.route({
   handler: httpAction(async (_ctx, request) => {
     const away = elsewhere("app", request);
     if (away) return away;
-    const shareToken = new URL(request.url).pathname.slice("/p/".length).replace(/\/+$/, "");
+    const url = new URL(request.url);
+    const shareToken = url.pathname.slice("/p/".length).replace(/\/+$/, "");
+    const threadId = url.searchParams.get("thread");
+    const suffix = threadId ? `?thread=${encodeURIComponent(threadId)}` : "";
     return new Response(null, {
       status: 302,
-      headers: { Location: `/g/${shareToken}`, "Cache-Control": "no-store" },
+      headers: { Location: `/g/${shareToken}${suffix}`, "Cache-Control": "no-store" },
     });
   }),
 });

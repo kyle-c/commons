@@ -1,5 +1,7 @@
 import { app, shell, BrowserWindow, ipcMain, dialog, nativeTheme } from "electron";
 import path from "path";
+import { isRendererDocument } from "./rendererTrust";
+import { isWebUrl } from "@commons/shared";
 import fs from "fs";
 import { randomUUID } from "crypto";
 import { execFile } from "child_process";
@@ -123,7 +125,7 @@ function createWindow(): void {
     // previews). A window.open from any of them lands here, so hand the OS
     // only schemes that mean "a web page" — file:// and custom schemes hand
     // whatever is registered for them a launch.
-    if (isSafeExternalUrl(url)) void shell.openExternal(url);
+    if (isWebUrl(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
 
@@ -135,15 +137,17 @@ function createWindow(): void {
   const blockOffAppNavigation = (event: { preventDefault: () => void }, url: string) => {
     if (isAppUrl(url)) return;
     event.preventDefault();
-    if (isSafeExternalUrl(url)) void shell.openExternal(url);
+    if (isWebUrl(url)) void shell.openExternal(url);
   };
   mainWindow.webContents.on("will-navigate", blockOffAppNavigation);
-  mainWindow.webContents.on("will-redirect", blockOffAppNavigation);
+  mainWindow.webContents.on("will-redirect", (event) => {
+    if (event.isMainFrame) blockOffAppNavigation(event, event.url);
+  });
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+  if (devServer) {
+    mainWindow.loadURL(devServer);
   } else {
-    mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+    mainWindow.loadFile(rendererEntry);
   }
 
   mainWindow.webContents.on("did-finish-load", () => {
@@ -154,35 +158,24 @@ function createWindow(): void {
   });
 }
 
-/**
- * Only ever hand the OS a URL that means "open a web page".
- *
- * shell.openExternal defers to whatever the system has registered for a
- * scheme, so file://, and custom schemes registered by other installed apps,
- * turn a link click into a launch. http/https is the whole legitimate need.
- */
-function isSafeExternalUrl(target: string): boolean {
-  try {
-    const protocol = new URL(target).protocol;
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false; // unparseable is not safe
-  }
+const rendererEntry = path.join(__dirname, "../renderer/index.html");
+const devServer = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL;
+const isAppUrl = (url: string) => isRendererDocument(url, rendererEntry, devServer);
+
+function trustedSender(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return false;
+  const frame = event.senderFrame;
+  return !!frame && frame === event.sender.mainFrame && isAppUrl(frame.url);
 }
 
-/** The app's own renderer: the dev server in development, the bundled files when packaged. */
-function isAppUrl(target: string): boolean {
-  const dev = process.env.ELECTRON_RENDERER_URL;
-  if (dev && target.startsWith(dev)) return true;
-  try {
-    const url = new URL(target);
-    if (url.protocol !== "file:") return false;
-    const rendererDir = path.join(__dirname, "..", "renderer");
-    return path.normalize(decodeURIComponent(url.pathname)).startsWith(rendererDir);
-  } catch {
-    return false;
-  }
-}
+// A preload restriction alone isn't a sender check. All invocations, including
+// new channels, go through this single boundary.
+const handle: typeof ipcMain.handle = (channel, listener) => {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!trustedSender(event)) throw new Error("Untrusted desktop request");
+    return listener(event, ...args);
+  });
+};
 
 function dispatchDeepLink(raw: string): void {
   const auth = parseAuthCallback(raw);
@@ -217,9 +210,10 @@ app.on("open-url", (event, url) => {
 app.whenReady().then(() => {
   appMenu.install(() => mainWindow);
   ipcMain.on("menu-recents", (_e, recents: { id: string; name: string }[]) => {
-    if (Array.isArray(recents)) appMenu.setRecents(recents.filter((r) => r?.id && r?.name));
+    if (!trustedSender(_e) || !Array.isArray(recents)) return;
+    appMenu.setRecents(recents.filter((r) => typeof r?.id === "string" && typeof r?.name === "string").slice(0, 6));
   });
-  ipcMain.handle("pick-repo", async () => {
+  handle("pick-repo", async () => {
     if (!mainWindow) return null;
     const result = await dialog.showOpenDialog(mainWindow, {
       title: "Choose a project repo",
@@ -229,9 +223,9 @@ app.whenReady().then(() => {
     return await inspectRepo(result.filePaths[0]);
   });
 
-  ipcMain.handle("inspect-repo", (_e, repoPath: string) => inspectRepo(repoPath));
-  ipcMain.handle("list-repo-apps", (_e, fromPath: string) => listRepoApps(fromPath));
-  ipcMain.handle("discover-route-links", (_e, repoPath: string) => discoverRouteLinks(repoPath));
+  handle("inspect-repo", (_e, repoPath: string) => inspectRepo(repoPath));
+  handle("list-repo-apps", (_e, fromPath: string) => listRepoApps(fromPath));
+  handle("discover-route-links", (_e, repoPath: string) => discoverRouteLinks(repoPath));
   /**
    * A real window for signing in to previews. The prototype-iframe route
    * breaks on exactly the auth that matters: OAuth redirects refuse to be
@@ -241,8 +235,8 @@ app.whenReady().then(() => {
    * sign-in completed here signs in every frame. Resolves when the person
    * closes it; the renderer reloads frames then.
    */
-  ipcMain.handle("open-signin-window", (_e, url: string) => {
-    if (!/^https?:\/\//.test(url)) return false;
+  handle("open-signin-window", (_e, url: string) => {
+    if (!isWebUrl(url)) return false;
     return new Promise<boolean>((resolve) => {
       const win = new BrowserWindow({
         width: 520,
@@ -252,7 +246,7 @@ app.whenReady().then(() => {
       });
       // Auth popups (OAuth chooser windows) are the point — allow them, in
       // this window's session, sized like the popups they are.
-      win.webContents.setWindowOpenHandler(() => ({
+      win.webContents.setWindowOpenHandler(({ url }) => !isWebUrl(url) && url !== "about:blank" ? { action: "deny" } : ({
         action: "allow",
         overrideBrowserWindowOptions: { width: 480, height: 640, webPreferences: { sandbox: true } },
       }));
@@ -261,34 +255,34 @@ app.whenReady().then(() => {
     });
   });
 
-  ipcMain.handle("survey-app", (e, baseUrl: string, routes: { path: string; dynamic: boolean }[]) =>
+  handle("survey-app", (e, baseUrl: string, routes: { path: string; dynamic: boolean }[]) =>
     surveyApp(baseUrl, routes, (p) => e.sender.send("survey-progress", p))
   );
-  ipcMain.handle("start-dev-server", (_e, repoPath: string, name?: string) => runner.start(repoPath, name));
-  ipcMain.handle("list-dev-servers", () => runner.list());
-  ipcMain.handle("stop-dev-server", (_e, repoPath: string) => runner.stop(repoPath));
-  ipcMain.handle("release-dev-server", (_e, repoPath: string) => runner.release(repoPath));
-  ipcMain.handle("get-dev-server-status", (_e, repoPath: string) => runner.getStatus(repoPath));
-  ipcMain.handle("open-external", (_e, url: string) => {
-    if (!isSafeExternalUrl(url)) return;
+  handle("start-dev-server", (_e, repoPath: string, name?: string) => runner.start(repoPath, name));
+  handle("list-dev-servers", () => runner.list());
+  handle("stop-dev-server", (_e, repoPath: string) => runner.stop(repoPath));
+  handle("release-dev-server", (_e, repoPath: string) => runner.release(repoPath));
+  handle("get-dev-server-status", (_e, repoPath: string) => runner.getStatus(repoPath));
+  handle("open-external", (_e, url: string) => {
+    if (!isWebUrl(url)) return;
     return shell.openExternal(url);
   });
-  ipcMain.handle(
+  handle(
     "wrap-preview-url",
     (_e, url: string, opts: { width: number; height: number; title?: string }) =>
       previewHarness.wrapUrl(url, opts)
   );
 
-  ipcMain.handle("git-status", (_e, repoPath: string) => gitOps.status(repoPath));
-  ipcMain.handle("git-merge-preview", (_e, repoPath: string, draftBranch: string, baseBranch: string) =>
+  handle("git-status", (_e, repoPath: string) => gitOps.status(repoPath));
+  handle("git-merge-preview", (_e, repoPath: string, draftBranch: string, baseBranch: string) =>
     gitOps.mergePreview(repoPath, draftBranch, baseBranch)
   );
-  ipcMain.handle("git-pull", (_e, repoPath: string) => gitOps.pullFastForward(repoPath));
-  ipcMain.handle("git-pending", (_e, repoPath: string) => gitOps.pendingChanges(repoPath));
-  ipcMain.handle("git-publish", (_e, repoPath: string, message?: string) => gitOps.publish(repoPath, message));
-  ipcMain.handle("git-setup-check", (_e, probeRemote?: string) => gitOps.checkSetup(probeRemote));
-  ipcMain.handle("git-set-identity", (_e, name: string, email: string) => gitOps.setIdentity(name, email));
-  ipcMain.handle("clone-repo", async (_e, gitRemote: string, suggestedName: string) => {
+  handle("git-pull", (_e, repoPath: string) => gitOps.pullFastForward(repoPath));
+  handle("git-pending", (_e, repoPath: string) => gitOps.pendingChanges(repoPath));
+  handle("git-publish", (_e, repoPath: string, message?: string) => gitOps.publish(repoPath, message));
+  handle("git-setup-check", (_e, probeRemote?: string) => gitOps.checkSetup(probeRemote));
+  handle("git-set-identity", (_e, name: string, email: string) => gitOps.setIdentity(name, email));
+  handle("clone-repo", async (_e, gitRemote: string, suggestedName: string) => {
     if (!mainWindow) return null;
     const picked = await dialog.showOpenDialog(mainWindow, {
       title: `Choose where to put ${suggestedName}`,
@@ -320,9 +314,10 @@ app.whenReady().then(() => {
     return result.ok ? { repoPath: result.message } : { error: result.message };
   });
 
-  ipcMain.handle(
+  handle(
     "capture-snapshot",
     async (_e, url: string, opts: { width: number; height: number; waitForDeploy?: boolean }) => {
+      if (!isWebUrl(url) || ![opts.width, opts.height].every((n) => Number.isFinite(n) && n > 0 && n <= 8192)) return null;
       if (opts.waitForDeploy && !(await snapshots.waitForDeploy(url))) return null;
       try {
         return await snapshots.capture(url, opts);
@@ -333,10 +328,10 @@ app.whenReady().then(() => {
     }
   );
 
-  ipcMain.handle("get-app-version", () => (app.isPackaged ? app.getVersion() : "dev"));
+  handle("get-app-version", () => (app.isPackaged ? app.getVersion() : "dev"));
   // Stable per-device id: working-copy paths (repoLinks) are scoped to it so
   // a second laptop never inherits this one's filesystem paths.
-  ipcMain.handle("get-machine-id", () => {
+  handle("get-machine-id", () => {
     const file = path.join(app.getPath("userData"), "machine-id");
     try {
       const existing = fs.readFileSync(file, "utf8").trim();
@@ -349,21 +344,21 @@ app.whenReady().then(() => {
     fs.writeFileSync(file, id);
     return id;
   });
-  ipcMain.handle("get-update-status", () => updater.status());
-  ipcMain.handle("install-update", () => updater.installNow());
+  handle("get-update-status", () => updater.status());
+  handle("install-update", () => updater.installNow());
 
-  ipcMain.handle("agent-start", (_e, options: AgentStartOptions) => agents.start(options));
-  ipcMain.handle("agent-prompt", (_e, sessionId: string, prompt: string) => agents.prompt(sessionId, prompt));
-  ipcMain.handle("agent-stop", (_e, sessionId: string) => agents.stop(sessionId));
-  ipcMain.handle("agent-list", () => agents.list());
+  handle("agent-start", (_e, options: AgentStartOptions) => agents.start(options));
+  handle("agent-prompt", (_e, sessionId: string, prompt: string) => agents.prompt(sessionId, prompt));
+  handle("agent-stop", (_e, sessionId: string) => agents.stop(sessionId));
+  handle("agent-list", () => agents.list());
 
-  ipcMain.handle("annotate-project", (_e, request: AnnotationGenerateRequest) => annotator.generate(request));
+  handle("annotate-project", (_e, request: AnnotationGenerateRequest) => annotator.generate(request));
 
-  ipcMain.handle(
+  handle(
     "stop-external-server",
     (_e, repoPath: string, port: number, pid: number) => stopExternal(repoPath, port, pid)
   );
-  ipcMain.handle("detect-external-servers", (_e, repoPaths: string[]) =>
+  handle("detect-external-servers", (_e, repoPaths: string[]) =>
     detectExternal(repoPaths, runner.ownedPorts())
   );
 
@@ -371,7 +366,7 @@ app.whenReady().then(() => {
   // The renderer applies the stored preference on launch (default light — the
   // apps being previewed usually design light-first, and Commons's dark
   // chrome shouldn't leak into them).
-  ipcMain.handle("set-preview-appearance", (_e, mode: "light" | "dark" | "system") => {
+  handle("set-preview-appearance", (_e, mode: "light" | "dark" | "system") => {
     if (mode === "light" || mode === "dark" || mode === "system") nativeTheme.themeSource = mode;
   });
 
@@ -380,7 +375,7 @@ app.whenReady().then(() => {
   // The choice persists to userData so the NEXT launch can wear it before
   // the renderer boots — without that, the bundled (dark) icon stood in for
   // a beat and light-mode users watched it flip on every launch.
-  ipcMain.handle("set-dock-appearance", (_e, mode: "light" | "dark") => {
+  handle("set-dock-appearance", (_e, mode: "light" | "dark") => {
     if (mode !== "light" && mode !== "dark") return;
     setDockIcon(mode);
     try {
@@ -412,8 +407,8 @@ app.whenReady().then(() => {
     mainWindow?.webContents.send("dev-server-status", repoPath, status);
   });
 
-  agents.onEvent((sessionId, event) => {
-    mainWindow?.webContents.send("agent-event", sessionId, event);
+  agents.onEvent((sessionId, event, context) => {
+    mainWindow?.webContents.send("agent-event", sessionId, event, context);
   });
 
   annotator.onProgress((repoPath, summary) => {

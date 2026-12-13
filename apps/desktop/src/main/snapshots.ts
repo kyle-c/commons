@@ -28,6 +28,7 @@ async function captureNow(url: string, size: { width: number; height: number }):
     show: false,
     webPreferences: { offscreen: true, sandbox: true },
   });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   try {
     await Promise.race([
       win.loadURL(url),

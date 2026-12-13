@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { agentEventValidator } from "./agentSessions";
-import { accessibleProject, resolveViewer } from "./access";
+import { accessibleProject, requireProjectTargets, resolveViewer } from "./access";
 import { normalizeRemote, slugifyBranch } from "./github";
 import { installationToken } from "./githubApp";
 import { siteUrl } from "./siteUrl";
@@ -76,6 +76,7 @@ export const dispatch = mutation({
     const viewerId = await resolveViewer(ctx, args);
     const project = viewerId ? await accessibleProject(ctx, args.projectId, viewerId) : null;
     if (!project || !viewerId) throw new Error("You don't have access to this project.");
+    await requireProjectTargets(ctx, args);
     if (!project.gitRemote) throw new Error("Cloud agents need a GitHub repository connected to the project.");
     const fullName = repoFullName(project.gitRemote);
     if (!fullName) throw new Error("The project's git remote doesn't look like a GitHub repository.");

@@ -1,4 +1,4 @@
-import { getConvexUrl, getStoredSession } from "./session";
+import { getConvexUrl } from "./session";
 
 /**
  * Crash/error reporting (#3): posts to the deployment's /api/error route so
@@ -13,19 +13,35 @@ function endpoint(): string | null {
   return url ? `${url.replace(".convex.cloud", ".convex.site")}/api/error` : null;
 }
 
+/** Remove common credentials, share URLs and local identity from diagnostics.
+ * Keep source coordinates so minified failures still point to a useful line. */
+export function redactDiagnostic(value: string): string {
+  return value
+    .slice(0, 16384)
+    .replace(
+      /(?:https?|wss?|commons|file):\/\/[^\s)"'<>]+/gi,
+      (url) => "[url]" + (url.match(/:\d+:\d+$/)?.[0] ?? "")
+    )
+    .replace(/\/(?:Users|home)\/[^/\s]+/g, "~")
+    .replace(/\/(g|p|preview)\/[^/\s?"']+/g, "/$1/[private]")
+    .replace(/\bbearer\s+[^\s"']+/gi, "Bearer [private]")
+    .replace(/(\b(?:\w*token|password|secret|api[_-]?key)\b["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, "$1[private]")
+    .replace(/\b[\da-f]{32,}\b/gi, "[private]")
+    .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]");
+}
+
 export function reportError(surface: "main" | "renderer" | "react", message: string, stack?: string): void {
-  const url = endpoint();
-  if (!url) return;
   try {
+    const url = endpoint();
+    if (!url) return;
     void fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         version: appVersion,
         surface,
-        message,
-        stack,
-        email: getStoredSession() ? undefined : undefined, // identity comes from triage, not the report
+        message: redactDiagnostic(message).slice(0, 500),
+        stack: stack ? redactDiagnostic(stack).slice(0, 4000) : undefined,
       }),
       keepalive: true,
     }).catch(() => {});
@@ -37,7 +53,10 @@ export function reportError(surface: "main" | "renderer" | "react", message: str
 /** Install global handlers; call once at renderer startup. */
 export function initErrorReporting(): void {
   if (window.commons) {
-    window.commons.getAppVersion().then((v) => (appVersion = v)).catch(() => {});
+    window.commons
+      .getAppVersion()
+      .then((v) => (appVersion = v))
+      .catch(() => {});
     window.commons.onMainError((message, stack) => reportError("main", message, stack));
   }
   window.addEventListener("error", (event) => {

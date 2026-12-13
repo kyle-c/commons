@@ -34,8 +34,8 @@ const POOL: Quest[] = [
   { key: "project", label: "Put a repo on the canvas", detail: "+ New project, or connect GitHub and deployed repos appear on their own.", scope: "home", phase: 1 },
   { key: "opened", label: "Open a project", detail: "Any card below — every screen in it is the real product, live.", scope: "home", phase: 1 },
   { key: "invite", label: "Invite a teammate", detail: "The Team menu (⌘T), or invite from a project's Share menu — the email carries the project.", scope: "home", phase: 2 },
-  { key: "share", label: "Copy a share link", detail: "The share menu mints a link anyone can open — no account needed.", scope: "project", phase: 2 },
-  { key: "comment", label: "Pin a comment", detail: "Press C, click the exact pixel, say the thing.", scope: "project", phase: 3 },
+  { key: "share", label: "Copy a share link", detail: "Share a link with members, or use a guest link for outside feedback.", scope: "project", phase: 2 },
+  { key: "comment", label: "Pin a comment", detail: "Press C, then click a spot on the canvas to start a discussion.", scope: "project", phase: 3 },
   { key: "reaction", label: "Place a sticker", detail: "Press S, pick a sticker, click exactly where you mean it.", scope: "project", phase: 3 },
   { key: "vote", label: "Spend a dot", detail: "Right-click a screen → ●. Five dots per project; spending one is a choice.", scope: "project", phase: 3 },
   { key: "whatif", label: "Ask what-if", detail: "Right-click a screen → ✦. An agent builds a live variant on a draft branch.", scope: "project", phase: 4 },
@@ -78,7 +78,7 @@ export default function GettingStarted({
 
   // Non-engineers may never add a repo; their pool must stay completable.
   const pool = POOL.filter((q) => (role === "engineer" ? true : q.key !== "project"));
-  const done = (q: Quest) => (q.key === "project" ? hasProjects || hasFirst("project") : hasFirst(q.key));
+  const done = (q: Quest) => (q.key === "project" ? hasProjects || hasFirst("project", me._id) : hasFirst(q.key, me._id));
   const lead = ROLE_LEAD[role];
   // Phase is the ladder; the role only reorders within a phase.
   const ordered = [...pool].sort((a, b) => {

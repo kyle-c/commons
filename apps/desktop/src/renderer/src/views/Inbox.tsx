@@ -7,6 +7,7 @@ import { sessionToken, timeAgo } from "../lib/session";
 import { useSurfaceExclusivity } from "../lib/surfaces";
 import { registerShortcut } from "../lib/shortcuts";
 import { playMention } from "../lib/sounds";
+import { toast } from "../lib/toast";
 import Icon from "../components/icons";
 
 /**
@@ -34,17 +35,32 @@ export default function Inbox({
   // "project-panel" by its owner — a second claim from in here made the two
   // ids fight and the panel close itself in the same breath it opened.
   useSurfaceExclusivity("inbox", controlledOpen === undefined && open, () => setOpen(false));
-  const items = useQuery(api.comments.inbox, { userId: me._id, sessionToken: sessionToken() }) ?? [];
+  const data = useQuery(api.comments.inbox, { userId: me._id, sessionToken: sessionToken() });
+  const items = data ?? [];
   const markRead = useMutation(api.comments.markRead);
   const unread = items.filter((i) => !i.readAt).length;
   // A mention arriving while you're here is news; while you're away, macOS
   // notifications own that space. First unread of a burst speaks (throttle
   // in sounds.ts absorbs the rest); catching up to zero is silent.
-  const prevUnread = useRef(unread);
+  const prevUnread = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (unread > prevUnread.current && document.hasFocus()) playMention();
+    if (!data) return;
+    if (prevUnread.current !== undefined && unread > prevUnread.current && document.hasFocus()) playMention();
     prevUnread.current = unread;
-  }, [unread]);
+  }, [unread, data]);
+
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [open, setOpen]);
 
   useEffect(
     () => registerShortcut("i", () => setOpen(!open), { meta: true, description: "Inbox" }),
@@ -57,6 +73,8 @@ export default function Inbox({
       <button
         className={`btn ghost icon-btn ${open ? "active" : ""}`}
         onClick={() => setOpen(!open)}
+        ref={trigger}
+        aria-expanded={open}
         aria-label="Inbox"
         title="Inbox (⌘I)"
       >
@@ -69,20 +87,36 @@ export default function Inbox({
             <strong>Inbox</strong>
             {unread > 0 && <span className="hint">{unread} unread</span>}
             <span style={{ flex: 1 }} />
-            <button className="btn ghost" onClick={() => setOpen(false)}>
+            <button
+              className="btn ghost"
+              aria-label="Close inbox"
+              onClick={() => {
+                setOpen(false);
+                trigger.current?.focus();
+              }}
+            >
               ✕
             </button>
           </header>
-          <div className="inbox-body">
-            {items.length === 0 && (
-              <div className="inbox-empty hint">Nothing yet. @mentions land here.</div>
+          <div className="inbox-body" aria-busy={!data}>
+            {!data ? (
+              <div className="inbox-empty hint" role="status">
+                Loading mentions…
+              </div>
+            ) : (
+              items.length === 0 && <div className="inbox-empty hint">Nothing yet. @mentions land here.</div>
             )}
             {items.map((item) => (
               <button
                 key={item._id}
                 className={`inbox-item ${item.readAt ? "read" : ""}`}
                 onClick={() => {
-                  if (!item.readAt) markRead({ notificationId: item._id, userId: me._id, sessionToken: sessionToken() });
+                  if (!item.readAt)
+                    void markRead({
+                      notificationId: item._id,
+                      userId: me._id,
+                      sessionToken: sessionToken(),
+                    }).catch(() => toast("Couldn’t mark that mention as read.", { tone: "error" }));
                   if (item.thread) {
                     setNav({
                       screen: "project",

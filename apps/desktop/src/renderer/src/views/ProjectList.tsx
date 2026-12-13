@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "@commons/backend/convex/_generated/api";
 import type { Doc, Id } from "@commons/backend/convex/_generated/dataModel";
-import { stackLabel, type AppCandidate, type RepoInspection } from "@commons/shared";
+import { type AppCandidate, type RepoInspection } from "@commons/shared";
 import type { Nav } from "../App";
-import { initials, timeAgo, sessionToken } from "../lib/session";
+import { sessionToken } from "../lib/session";
 import { toast } from "../lib/toast";
 import { layoutFrames } from "../lib/frameLayout";
 import GitSetupBanner from "./GitSetupBanner";
@@ -15,62 +15,30 @@ import Team from "./Team";
 import Inbox from "./Inbox";
 import AccountMenu from "./AccountMenu";
 import Icon from "../components/icons";
-import ScreensCover from "../components/ScreensCover";
+import ProjectCard from "../components/ProjectCard";
+import { registerShortcut } from "../lib/shortcuts";
+import {
+  projectLibrary,
+  STATUSES,
+  type LibraryView,
+  type ProjectFilter,
+  type ProjectOrder,
+} from "../lib/projectLibrary";
 import { makeThumb, uploadBlob } from "../lib/thumbs";
 import { AppChoice } from "./AppChoice";
 import GettingStarted from "./GettingStarted";
-import { vacuumFrom } from "../lib/celebrate";
 import { useFlip } from "../lib/flip";
 
-/** Shared lifecycle labels: what kind of feedback a project wants right now. */
-const STATUSES = [
-  { value: "exploring", label: "Exploring", color: "#6b93c9" },
-  { value: "in-review", label: "In review", color: "#c9902e" },
-  { value: "testing", label: "Testing", color: "#3e9c8f" },
-  { value: "shipped", label: "Shipped", color: "#58a86b" },
-  { value: "parked", label: "Parked", color: "#8f8d80" },
-] as const;
-type ProjectStatus = (typeof STATUSES)[number]["value"];
-
-/** Stable color pair derived from the name, for repos with no detectable colors. */
-function fallbackColors(name: string): [string, string] {
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  const h = hash % 360;
-  return [`hsl(${h}, 45%, 38%)`, `hsl(${(h + 45) % 360}, 50%, 26%)`];
-}
-
-/** Card cover: the project's own screens on a little table, shaped like its
- *  frames (uploaded covers win). No screens yet shows the empty slot. */
-function ProjectCover({
-  seed,
-  coverUrl,
-  screens,
-}: {
-  /** Stable per-project seed for the table's hand-placed tilt (the project id). */
-  seed: string;
-  coverUrl?: string | null;
-  screens: React.ComponentProps<typeof ScreensCover>["screens"];
-}) {
-  return (
-    <div className="project-cover" aria-hidden>
-      {coverUrl ? (
-        <img className="cover-img" src={coverUrl} alt="" />
-      ) : screens.length > 0 ? (
-        <ScreensCover screens={screens} seed={seed} />
-      ) : (
-        <span className="cover-empty">No screens yet</span>
-      )}
-    </div>
-  );
-}
+const FILTERS = { all: "All", pinned: "Pinned", discussions: "Open threads", archived: "Archived" } as const;
 
 export default function ProjectList({
   me,
   setNav,
   onSignOut,
   tabStrip,
+  library,
 }: {
+  library: React.MutableRefObject<LibraryView>;
   me: Doc<"users">;
   setNav: (nav: Nav) => void;
   onSignOut: () => void;
@@ -78,30 +46,16 @@ export default function ProjectList({
   tabStrip?: React.ReactNode;
 }) {
   const projects = useQuery(api.projects.listWithActivity, { userId: me._id, sessionToken: sessionToken() });
-  // Live avatars subscribe separately so heartbeat churn re-renders only the
-  // stacks, never the card grid (same isolation pattern as canvas cursors).
-  const activeByProject =
-    useQuery(api.presence.activeByProject, { userId: me._id, sessionToken: sessionToken() }) ?? {};
   const machineId = useMachineId();
   const workspaces = useQuery(api.workspaces.mine, { userId: me._id, sessionToken: sessionToken() }) ?? [];
   const create = useMutation(api.projects.create);
   const linkRepo = useMutation(api.repoLinks.link);
-  const renameProject = useMutation(api.projects.rename);
   const setCover = useMutation(api.projects.setCover);
-  const togglePin = useMutation(api.projects.togglePin);
-  const setArchived = useMutation(api.projects.setArchived);
-  const deleteArchived = useMutation(api.projects.deleteArchived);
-  const setStatus = useMutation(api.projects.setStatus);
-  const [statusMenuFor, setStatusMenuFor] = useState<Id<"projects"> | null>(null);
-  const [archivedOpen, setArchivedOpen] = useState<Record<string, boolean>>({});
-  // Two-step delete: irreversible, so the button reveals a confirm before it
-  // fires. One project confirming at a time.
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   // Collapsed workspace sections — per machine, survives restarts. A live
   // search overrides collapse so matches can never hide.
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>(() => {
     try {
-      return JSON.parse(localStorage.getItem("commons.collapsedWorkspaces") ?? "{}");
+      return JSON.parse(localStorage.getItem(`commons.collapsedWorkspaces.${me._id}`) ?? "{}");
     } catch {
       return {};
     }
@@ -109,7 +63,11 @@ export default function ProjectList({
   const toggleSection = (key: string) => {
     setCollapsedSections((prev) => {
       const next = { ...prev, [key]: !prev[key] };
-      localStorage.setItem("commons.collapsedWorkspaces", JSON.stringify(next));
+      try {
+        localStorage.setItem(`commons.collapsedWorkspaces.${me._id}`, JSON.stringify(next));
+      } catch {
+        /* In-memory only. */
+      }
       return next;
     });
   };
@@ -132,7 +90,10 @@ export default function ProjectList({
           const full = await fetch(screen.url).then((r) => (r.ok ? r.blob() : null));
           const thumb = full && (await makeThumb(full));
           if (!thumb) continue;
-          const uploaded = await uploadBlob(await generateUploadUrl({ userId: me._id, sessionToken: sessionToken() }), thumb);
+          const uploaded = await uploadBlob(
+            await generateUploadUrl({ userId: me._id, sessionToken: sessionToken() }),
+            thumb
+          );
           if (!uploaded) continue;
           await attachFrameThumb({
             frameId: screen.frameId,
@@ -152,14 +113,28 @@ export default function ProjectList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projects]);
   const coverInputRef = useRef<HTMLInputElement>(null);
-  const [coverTarget, setCoverTarget] = useState<Id<"projects"> | null>(null);
+  const coverTarget = useRef<Id<"projects"> | null>(null);
+  const chooseCover = useCallback((id: Id<"projects">) => {
+    coverTarget.current = id;
+    coverInputRef.current?.click();
+  }, []);
   const uploadCover = async (file: File) => {
-    if (!coverTarget) return;
-    const url = await generateUploadUrl({ userId: me._id, sessionToken: sessionToken() });
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": file.type }, body: file });
-    const { storageId } = (await res.json()) as { storageId: Id<"_storage"> };
-    await setCover({ projectId: coverTarget, storageId, userId: me._id, sessionToken: sessionToken() });
+    const projectId = coverTarget.current;
+    if (!projectId) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      toast("Choose a PNG, JPEG or WebP up to 10 MB.", { tone: "error" });
+      return;
+    }
+    const viewer = { userId: me._id, sessionToken: sessionToken() };
+    try {
+      const storageId = await uploadBlob(await generateUploadUrl(viewer), file);
+      if (!storageId) throw new Error("Upload failed");
+      await setCover({ ...viewer, projectId, storageId });
+    } catch {
+      toast("The cover couldn’t be saved. Check your connection and try again.", { tone: "error" });
+    }
   };
+
   /**
    * Where each project's code sits on *this* machine, so archiving can stop
    * the server it left running.
@@ -174,26 +149,21 @@ export default function ProjectList({
    * path whose server is not the one running here.
    */
   const myRepoLinks =
-    useQuery(api.repoLinks.mine, { userId: me._id, machineId: machineId ?? undefined, sessionToken: sessionToken() }) ?? [];
-  const stopServerFor = (projectId: Id<"projects">) => {
-    const link = myRepoLinks.find((row) => row.projectId === projectId);
-    // Nothing running, no working copy here, or web build: all no-ops.
-    if (link?.repoPath) void window.commons?.stopDevServer?.(link.repoPath).catch(() => {});
-  };
+    useQuery(api.repoLinks.mine, {
+      userId: me._id,
+      machineId: machineId ?? undefined,
+      sessionToken: sessionToken(),
+    }) ?? [];
+  const stopServerFor = useCallback(
+    (projectId: Id<"projects">) => {
+      const link = myRepoLinks.find((row) => row.projectId === projectId);
+      // Nothing running, no working copy here, or web build: all no-ops.
+      if (link?.repoPath) void window.commons?.stopDevServer?.(link.repoPath).catch(() => {});
+    },
+    [myRepoLinks]
+  );
 
   const [adding, setAdding] = useState(false);
-  // Inline rename, entered from the card's hover pen. Enter/blur commit,
-  // Esc cancels; committing a no-op or empty value just closes the field.
-  const [renaming, setRenaming] = useState<{ id: Id<"projects">; value: string; original: string } | null>(null);
-  const commitRename = async () => {
-    if (!renaming) return;
-    const { id, value, original } = renaming;
-    setRenaming(null);
-    const name = value.trim();
-    if (!name || name === original) return;
-    await renameProject({ projectId: id, name, userId: me._id, sessionToken: sessionToken() }).catch(() => {});
-  };
-
   // A monorepo picked at creation time: the apps found, and the workspace the
   // project is destined for. Held here rather than resolved silently, because
   // one repo with a web app and a mobile app is two projects, not one.
@@ -216,7 +186,17 @@ export default function ProjectList({
       frames: layoutFrames(inspection),
     });
     // The creator's working copy is the one we just inspected.
-    await linkRepo({ projectId, userId: me._id, repoPath: inspection.repoPath, machineId: machineId ?? undefined, sessionToken: sessionToken() });
+    await linkRepo({
+      projectId,
+      userId: me._id,
+      repoPath: inspection.repoPath,
+      machineId: machineId ?? undefined,
+      sessionToken: sessionToken(),
+    }).catch(() =>
+      toast("Project created. Link this Mac’s folder from the project menu to start the preview.", {
+        tone: "error",
+      })
+    );
     setAppChoice(null);
     setNav({ screen: "project", projectId, view: "canvas" });
   };
@@ -224,7 +204,7 @@ export default function ProjectList({
   const addProject = async (workspaceId: Id<"workspaces">) => {
     if (adding) return;
     if (!window.commons) {
-      toast("Adding a local repo needs the Mac app. Connect GitHub in the workspace menu and deployed projects appear here on their own.");
+      window.dispatchEvent(new CustomEvent("commons:github", { detail: workspaceId }));
       return;
     }
     setAdding(true);
@@ -240,103 +220,94 @@ export default function ProjectList({
         return;
       }
       await createFrom(inspection, workspaceId);
+    } catch {
+      toast("Couldn’t add that folder. Check the repo and your connection, then try again.", { tone: "error" });
     } finally {
       setAdding(false);
     }
   };
 
-  const [query, setQuery] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
-
-  // Grouped home: one section per workspace (playground first), so team apps
-  // and personal apps never visually mix. Cards order by activity, not age.
-  // Every workspace gets a section even when empty — its section is where
-  // the "+ New project" tile lives (creation happens where the project will
-  // land, so nobody answers a which-workspace menu).
-  const sections = (() => {
-    const needle = query.trim().toLowerCase();
-    const visible = (projects ?? []).filter((p) => !needle || p.name.toLowerCase().includes(needle));
-    const byWorkspace = new Map<
-      string,
-      { name: string; projects: NonNullable<typeof projects>; archived: NonNullable<typeof projects> }
-    >();
-    if (!needle && projects !== undefined) {
-      for (const workspace of workspaces) {
-        byWorkspace.set(workspace._id, { name: workspace.name, projects: [], archived: [] });
-      }
+  const [query, setQuery] = useState(library.current.query);
+  const [filter, setFilter] = useState<ProjectFilter>(library.current.filter);
+  const [order, setOrder] = useState<ProjectOrder>(library.current.order);
+  const [status, setStatus] = useState(library.current.status);
+  const grid = useRef<HTMLElement>(null);
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!grid.current || !projects) return;
+    if (!restored.current) {
+      grid.current.scrollTop = library.current.scrollTop;
+      restored.current = true;
     }
-    for (const project of visible) {
-      const key = project.workspaceId ?? "unassigned";
-      const name = project.workspaceName ?? "Unassigned";
-      if (!byWorkspace.has(key)) byWorkspace.set(key, { name, projects: [], archived: [] });
-      byWorkspace.get(key)![project.archivedAt ? "archived" : "projects"].push(project);
-    }
-    for (const section of byWorkspace.values()) {
-      // Pins float to the front of their section; activity orders the rest.
-      section.projects.sort(
-        (a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)
-      );
-      section.archived.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
-    }
-    const order = new Map(workspaces.map((w, i) => [w._id as string, i]));
-    return [...byWorkspace.entries()]
-      .sort(([a], [b]) => (order.get(a) ?? 99) - (order.get(b) ?? 99))
-      .map(([key, section]) => ({ key, ...section }));
-  })();
-
-  // Cards glide into the gap an archived project leaves, rather than jumping
-  // into it. The signature is every card in render order: archiving, pinning,
-  // restoring and searching all reorder the grid, and each is a move worth
-  // showing. Section folds change it too, which is why it includes the
-  // archived rows only when they are on screen.
+    library.current = { query, filter, status, order, scrollTop: grid.current.scrollTop };
+  }, [projects, query, filter, status, order, library]);
+  const search = useRef<HTMLInputElement>(null);
+  const filtered = !!query.trim() || !!status || filter !== "all";
+  const reset = () => {
+    setFilter("all");
+    setStatus("");
+    setQuery("");
+  };
+  useEffect(() => registerShortcut("/", () => search.current?.focus(), { description: "Filter projects" }), []);
+  const { sections, counts } = useMemo(
+    () => projectLibrary(projects ?? [], workspaces, query, filter, status, order),
+    [projects, workspaces, query, filter, status, order]
+  );
   useFlip(
     sections
-      .map((s) => [s.key, ...s.projects.map((p) => p._id), ...(archivedOpen[s.key] ? s.archived.map((p) => `archived-${p._id}`) : [])].join(","))
+      .map((s) =>
+        [s.key, collapsedSections[s.key] && !filtered ? "folded" : s.projects.map((p) => p._id).join(",")].join(
+          "-"
+        )
+      )
       .join("|")
   );
 
-  // "Needs you": projects where teammates opened threads since your last
-  // visit. Self-clearing — going back to the project advances your visit
-  // marker and the entry drops out.
-  const needsYou = (projects ?? [])
-    .filter((p) => !p.archivedAt && (p.newThreadsSinceVisit ?? 0) > 0)
-    .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
-
+  const review = useMemo(
+    () =>
+      (projects ?? [])
+        .filter((p) => !p.archivedAt && p.newThreadsSinceVisit > 0)
+        .sort((a, b) => b.lastActivityAt - a.lastActivityAt),
+    [projects]
+  );
+  const isDesktop = !!window.commons;
+  const createButton = (workspaceId: string, primary = false) => {
+    const workspace = workspaces.find((w) => w._id === workspaceId);
+    if (!workspace) return null;
+    const label = isDesktop
+      ? adding
+        ? "Inspecting…"
+        : "New project"
+      : workspace.githubAccounts.length
+        ? "Manage GitHub"
+        : "Connect GitHub";
+    return (
+      <button
+        className={`btn ${primary ? "primary" : "ghost"}`}
+        title={`${label} · ${workspace.name}`}
+        disabled={adding}
+        onClick={() => void addProject(workspace._id)}
+      >
+        <Icon name={isDesktop ? "plus" : "branch"} size={15} />
+        {label}
+      </button>
+    );
+  };
   return (
     <div className="app">
-      {/* The home's titlebar: tabs left, a quiet icon cluster right. Search
-          lives collapsed until asked for; creation lives down in the grid
-          where the project will actually land. */}
       <div className="titlebar">
         {tabStrip}
         <span className="spacer" />
-        {searchOpen ? (
-          <input
-            className="titlebar-search flyout"
-            placeholder="Search projects…"
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onBlur={() => {
-              if (!query.trim()) setSearchOpen(false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                setQuery("");
-                setSearchOpen(false);
-              }
-            }}
-          />
-        ) : (
-          <button
-            className="btn ghost icon-btn"
-            aria-label="Search projects"
-            title="Search projects (⌘K)"
-            onClick={() => setSearchOpen(true)}
-          >
-            <Icon name="search" />
-          </button>
-        )}
+        <button
+          className="btn ghost jump-trigger"
+          aria-label="Jump to project"
+          title="Jump to project (⌘K)"
+          onClick={() => window.dispatchEvent(new Event("commons:palette"))}
+        >
+          <Icon name="search" />
+          <span>Jump to…</span>
+          <kbd>⌘K</kbd>
+        </button>
         <ServersMenu
           me={me}
           onOpenProject={(projectId) => setNav({ screen: "project", projectId, view: "prototype" })}
@@ -346,438 +317,199 @@ export default function ProjectList({
         <Inbox me={me} setNav={setNav} />
         <AccountMenu me={me} onSignOut={onSignOut} />
       </div>
-      <div className="home">
-      <input
-        ref={coverInputRef}
-        type="file"
-        accept="image/*"
-        style={{ display: "none" }}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file) void uploadCover(file);
+      <main
+        className="home"
+        ref={grid}
+        onScroll={(e) => {
+          library.current.scrollTop = e.currentTarget.scrollTop;
         }}
-      />
-      <div className="home-header">
-        <h1>Projects</h1>
-      </div>
-
-      <GitSetupBanner me={me} probeRemote={(projects ?? []).find((p) => p.gitRemote)?.gitRemote} />
-      <GettingStarted me={me} hasProjects={(projects ?? []).some((p) => !p.archivedAt)} />
-
-      {projects === undefined && (
-        // Perceived speed: the grid's shape lands before the data does.
-        <div className="project-grid">
-          {Array.from({ length: 6 }, (_, i) => (
-            <div key={i} className="project-card skeleton-card" aria-hidden>
-              <div className="project-cover skeleton" />
-              <div className="skeleton" style={{ height: 14, width: "55%" }} />
-              <div className="skeleton" style={{ height: 20, width: "40%" }} />
-            </div>
-          ))}
-        </div>
-      )}
-
-      {projects && projects.length === 0 && !query.trim() && (
-        <div className="empty-hero">
-          <h2>Put your first product on the canvas</h2>
-          <p className="hint">
-            Pick a repo on this Mac, or connect GitHub and your deployed repos appear on their
-            own. Next.js, Expo, and Vite land screen by screen; anything that serves HTTP works.
-          </p>
-          <button
-            className="new-project-tile empty-hero-tile"
-            disabled={adding}
-            onClick={() => {
-              const home = workspaces[0];
-              if (home) void addProject(home._id);
-            }}
-          >
-            <strong>+ New project</strong>
-            <span>Point Commons at a local repo</span>
-          </button>
-        </div>
-      )}
-
-      {needsYou.length > 0 && !query.trim() && (
-        <div className="needs-you">
-          <h2 className="workspace-heading">Needs you</h2>
-          <div className="needs-you-row">
-            {needsYou.map((project) => {
-              const [c1, c2] =
-                project.brandColors && project.brandColors.length >= 2
-                  ? [project.brandColors[0], project.brandColors[1]]
-                  : fallbackColors(project.name);
-              return (
-                <button
-                  key={project._id}
-                  className="needs-you-card"
-                  onClick={() => setNav({ screen: "project", projectId: project._id, view: "canvas" })}
-                >
-                  <span
-                    className="ny-swatch"
-                    style={
-                      project.coverUrl
-                        ? { backgroundImage: `url(${project.coverUrl})`, backgroundSize: "cover" }
-                        : { background: `linear-gradient(160deg, ${c1}, ${c2})` }
+      >
+        <input
+          ref={coverInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void uploadCover(file);
+          }}
+        />
+        <div className="home-header">
+          <h1>Projects</h1>
+          {!!projects?.length && (
+            <div className="library-tools">
+              <label className="library-search">
+                <Icon name="search" size={15} />
+                <input
+                  ref={search}
+                  type="search"
+                  aria-label="Filter projects"
+                  placeholder="Filter projects"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setQuery("");
+                      e.currentTarget.blur();
                     }
-                  />
-                  <span className="ny-name">{project.name}</span>
-                  <span className="ny-reason">
-                    {project.newThreadsSinceVisit} new thread{project.newThreadsSinceVisit === 1 ? "" : "s"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {(projects === undefined || projects.length > 0 || query.trim() !== "") && sections.map((section) => {
-        const folded = sections.length > 1 && !query.trim() && !!collapsedSections[section.key];
-        return (
-        <div key={section.key} className="workspace-section">
-          {sections.length > 1 && (
-            <button
-              className={`workspace-heading workspace-toggle ${folded ? "folded" : ""}`}
-              aria-expanded={!folded}
-              onClick={() => toggleSection(section.key)}
-            >
-              <Icon name="chevron" size={12} />
-              {section.name}
-              {folded && (
-                <span className="ws-count">
-                  {section.projects.length}
-                  {section.archived.length > 0 ? ` · ${section.archived.length} archived` : ""}
-                </span>
-              )}
-            </button>
+                  }}
+                />
+                {!query && <kbd>/</kbd>}
+              </label>
+              <select aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="">All statuses</option>
+                {Object.entries(STATUSES).map(([value, label]) => (
+                  <option value={value} key={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Sort projects"
+                value={order}
+                onChange={(e) => setOrder(e.target.value as ProjectOrder)}
+              >
+                <option value="recent">{filter === "archived" ? "Recently archived" : "Recent activity"}</option>
+                <option value="name">Name A–Z</option>
+                <option value="threads">Most threads</option>
+              </select>
+            </div>
           )}
-          {!folded && (
-          <>
-          <div className="project-grid">
-            {section.projects.map((project) => (
-          <div
-            key={project._id}
-            data-flip-id={project._id}
-            className="project-card"
-            role="button"
-            tabIndex={0}
-            aria-label={`Open ${project.name}`}
-            onClick={() => setNav({ screen: "project", projectId: project._id, view: "canvas" })}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && renaming?.id !== project._id) {
-                setNav({ screen: "project", projectId: project._id, view: "canvas" });
-              }
-            }}
-          >
-            <ProjectCover seed={project._id} coverUrl={project.coverUrl} screens={project.coverScreens} />
-            <span className="card-actions">
-              <button
-                className={`btn ghost icon-btn card-edit ${project.pinned ? "pinned" : ""}`}
-                aria-label={project.pinned ? `Unpin ${project.name}` : `Pin ${project.name}`}
-                title={project.pinned ? "Unpin" : "Pin to top"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void togglePin({ projectId: project._id, userId: me._id, sessionToken: sessionToken() });
-                }}
-              >
-                <Icon name="pin" size={13} />
-              </button>
-              <button
-                className="btn ghost icon-btn card-edit"
-                aria-label={`Rename ${project.name}`}
-                title="Rename"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setRenaming({ id: project._id, value: project.name, original: project.name });
-                }}
-              >
-                <Icon name="pen" size={13} />
-              </button>
-              <button
-                className="btn ghost icon-btn card-edit"
-                aria-label={`Change ${project.name}'s cover image`}
-                title="Cover image"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCoverTarget(project._id);
-                  coverInputRef.current?.click();
-                }}
-              >
-                <Icon name="image" size={13} />
-              </button>
-              <button
-                className="btn ghost icon-btn card-edit"
-                aria-label={`Archive ${project.name}`}
-                title="Archive (share links stay alive)"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  // The card is pulled into a void, flecks of its own brand
-                  // colors trailing after. The overlay animates a clone, so
-                  // reactivity can unmount the real card whenever the
-                  // mutation lands.
-                  const card = e.currentTarget.closest(".project-card");
-                  if (card instanceof HTMLElement) vacuumFrom(card, project.brandColors ?? []);
-                  // Put away means put away: the port goes too, rather than
-                  // being held by a project that is no longer on the grid.
-                  stopServerFor(project._id);
-                  void setArchived({ projectId: project._id, archived: true, userId: me._id, sessionToken: sessionToken() });
-                }}
-              >
-                <Icon name="archive" size={13} />
-              </button>
-            </span>
-            {renaming?.id === project._id ? (
-              <input
-                className="card-rename"
-                autoFocus
-                value={renaming.value}
-                onClick={(e) => e.stopPropagation()}
-                onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
-                onBlur={() => void commitRename()}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === "Enter") void commitRename();
-                  if (e.key === "Escape") setRenaming(null);
-                }}
-              />
-            ) : (
-              <div className="card-name">{project.name}</div>
-            )}
-            <div className="meta">
-              <span>{stackLabel(project.framework)}</span>
-              {project.visibility === "private" && <span>🔒 private</span>}
-              {project.creator && project.creator._id !== me._id && <span>by {project.creator.name}</span>}
-              <span>active {timeAgo(project.lastActivityAt ?? project._creationTime)} ago</span>
-            </div>
-            {project.openThread && (
-              <div className="card-said" title={`${project.openThread.author}: ${project.openThread.body}`}>
-                <b>{project.openThread.author}:</b> {project.openThread.body}
+        </div>
+        <GitSetupBanner me={me} probeRemote={projects?.find((p) => p.gitRemote && !p.archivedAt)?.gitRemote} />
+        {projects === undefined ? (
+          <div className="project-grid" role="status" aria-label="Loading projects">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="project-card skeleton-card" aria-hidden>
+                <div className="project-cover skeleton" />
+                <div className="skeleton" style={{ height: 16, width: "55%", margin: 16 }} />
+                <div className="skeleton" style={{ height: 12, width: "40%", marginLeft: 16 }} />
               </div>
-            )}
-            <div className="foot">
-              {/* Left-aligned plain-text signals, status first — it's the
-                  card's primary "what does this project want" line. Frame
-                  counts are plumbing; they live inside the project now. */}
-              <div className="foot-signals">
-                {(() => {
-                  const current = STATUSES.find((s) => s.value === project.status);
-                  const chip = (
-                    <span className="status-wrap" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className={`status-chip ${current ? "" : "unset"}`}
-                        title="Project status: tells teammates what feedback is wanted"
-                        onClick={() => setStatusMenuFor(statusMenuFor === project._id ? null : project._id)}
-                      >
-                        {current ? (
-                          <>
-                            <span className="status-swatch" style={{ background: current.color }} />
-                            {current.label}
-                          </>
-                        ) : (
-                          "+ Status"
-                        )}
-                      </button>
-                      {statusMenuFor === project._id && (
-                        <>
-                          <span className="menu-backdrop" onClick={() => setStatusMenuFor(null)} />
-                          <span className="status-menu">
-                            {STATUSES.map((s) => (
-                              <button
-                                key={s.value}
-                                className={project.status === s.value ? "on" : ""}
-                                onClick={() => {
-                                  setStatusMenuFor(null);
-                                  void setStatus({
-                                    projectId: project._id,
-                                    status: (project.status === s.value ? undefined : s.value) as
-                                      | ProjectStatus
-                                      | undefined,
-                                    userId: me._id,
-                                    sessionToken: sessionToken(),
-                                  });
-                                }}
-                              >
-                                <span className="status-swatch" style={{ background: s.color }} />
-                                {s.label}
-                              </button>
-                            ))}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                  );
-                  return (
-                    <>
-                      {/* A set status leads; the unset affordance trails so its
-                          hover reveal never shoves the other signals around. */}
-                      {current && chip}
-                      {project.frameCount === 0 && (
-                        <span
-                          className="signal warn"
-                          title="Discovery found no screens — add a commons.json (dev command + route list) to light this project up"
-                        >
-                          needs setup
-                        </span>
-                      )}
-                      {project.openThreadCount > 0 && (
-                        <span className="signal comment">
-                          {project.openThreadCount} open thread{project.openThreadCount === 1 ? "" : "s"}
-                        </span>
-                      )}
-                      {!current && chip}
-                    </>
-                  );
-                })()}
-              </div>
-              <div className="avatar-stack">
-                {(activeByProject[project._id] ?? []).map(
-                  (user) =>
-                    user && (
-                      <span
-                        key={user._id}
-                        className="avatar"
-                        style={{ background: user.avatarColor }}
-                        title={`${user.name} is here now`}
-                      >
-                        {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : initials(user.name)}
-                      </span>
-                    )
-                )}
-              </div>
-            </div>
-          </div>
             ))}
-            {section.key !== "unassigned" && !query.trim() && (
-              <button
-                className="new-project-tile"
-                disabled={adding}
-                onClick={() => void addProject(section.key as Id<"workspaces">)}
-              >
-                <strong>{adding ? "Inspecting…" : "+ New project"}</strong>
-                <span className="hint">
-                  {window.commons ? "Point Commons at a local repo" : "Needs the desktop app"}
-                </span>
-              </button>
-            )}
           </div>
-          {section.archived.length > 0 && (
-            <>
-              <button
-                className="archived-toggle"
-                onClick={() => setArchivedOpen({ ...archivedOpen, [section.key]: !archivedOpen[section.key] })}
-              >
-                <Icon name="chevron" size={12} />
-                Archived · {section.archived.length}
-              </button>
-              {archivedOpen[section.key] && (
-                <div className="project-grid archived-grid">
-                  {section.archived.map((project) => (
-                    <div
-                      key={project._id}
-                      // Deliberately a different id from the same project's
-                      // live card: archiving is not a move. Sharing the id
-                      // would make the card fly from the grid into the
-                      // archived section while the vacuum is still eating it.
-                      data-flip-id={`archived-${project._id}`}
-                      className="project-card archived"
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`Open ${project.name} (archived)`}
-                      onClick={() => setNav({ screen: "project", projectId: project._id, view: "canvas" })}
-                    >
-                      <ProjectCover seed={project._id} coverUrl={project.coverUrl} screens={project.coverScreens} />
-                      <div className="card-name">{project.name}</div>
-                      <div className="meta">
-                        {confirmDelete === project._id ? (
-                          <>
-                            <span className="delete-warn">
-                              Deletes every comment, agent session, test and snapshot too. Permanent.
-                            </span>
-                            {/* Keep is the emphasised choice: in a confirm, the
-                                safe action should carry the visual weight. */}
-                            <button
-                              className="btn"
-                              autoFocus
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmDelete(null);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") setConfirmDelete(null);
-                              }}
-                            >
-                              Keep
-                            </button>
-                            <button
-                              className="btn ghost danger"
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                setConfirmDelete(null);
-                                // Belt and braces: archiving already stopped
-                                // it, but a project archived on another
-                                // machine (or before this shipped) can still
-                                // be holding a port here.
-                                stopServerFor(project._id);
-                                try {
-                                  await deleteArchived({
-                                    projectId: project._id,
-                                    userId: me._id,
-                                    sessionToken: sessionToken(),
-                                  });
-                                } catch {
-                                  // Convex redacts thrown messages on prod;
-                                  // plain words beat "Server Error".
-                                  toast("The delete didn't go through — try again.", { tone: "error" });
-                                }
-                              }}
-                            >
-                              Delete forever
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <span>archived {timeAgo(project.archivedAt ?? 0)} ago</span>
-                            <button
-                              className="btn ghost restore-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void setArchived({
-                                  projectId: project._id,
-                                  archived: false,
-                                  userId: me._id,
-                                  sessionToken: sessionToken(),
-                                });
-                              }}
-                            >
-                              Restore
-                            </button>
-                            <button
-                              className="btn ghost danger delete-btn"
-                              title="Delete this project and everything in it, permanently"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setConfirmDelete(project._id);
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </>
-                        )}
-                      </div>
+        ) : !projects.length ? (
+          <section className="empty-hero library-empty">
+            <h2>Bring your first project to the canvas</h2>
+            <p className="hint">
+              {isDesktop
+                ? "Choose a local repo to discover its screens and start reviewing together."
+                : "Connect GitHub to bring deployed projects here, or open Commons on your Mac to add a local folder."}
+            </p>
+            {workspaces.map((w) => (
+              <div key={w._id} className="library-create">
+                {workspaces.length > 1 && <span>{w.name}</span>}
+                {createButton(w._id, workspaces.length === 1)}
+              </div>
+            ))}
+          </section>
+        ) : (
+          <>
+            <div className="library-filters" role="group" aria-label="Project collections">
+              {(Object.keys(FILTERS) as ProjectFilter[]).map((key) => (
+                <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+                  {FILTERS[key]} <span>{counts[key]}</span>
+                </button>
+              ))}
+            </div>
+            {!filtered && counts.all > 0 && <GettingStarted me={me} hasProjects />}
+            {!filtered && review.length > 0 && (
+              <section className="review-strip">
+                <strong>Since your last visit</strong>
+                {review.map((p) => (
+                  <button
+                    key={p._id}
+                    className="btn ghost"
+                    title={`Review new threads in ${p.name}`}
+                    onClick={() =>
+                      setNav({ screen: "project", projectId: p._id, view: "canvas", threadId: p.newThreadId })
+                    }
+                  >
+                    <Icon name="message" size={14} />
+                    <span>{p.name}</span>
+                    <b>{p.newThreadsSinceVisit > 200 ? "200+" : p.newThreadsSinceVisit} new</b>
+                    <Icon name="next" size={12} />
+                  </button>
+                ))}
+              </section>
+            )}
+            {!sections.length && (
+              <section className="empty-hero library-empty" role="status">
+                <h2>
+                  {!filtered
+                    ? "All projects are archived"
+                    : query || status
+                      ? "No matching projects"
+                      : filter === "pinned"
+                        ? "No pinned projects"
+                        : filter === "archived"
+                          ? "No archived projects"
+                          : "No open threads"}
+                </h2>
+                <p className="hint">
+                  {filter === "pinned" && !query && !status
+                    ? "Pin a project from its cover to keep it close."
+                    : filtered
+                      ? "Try another filter or return to all projects."
+                      : "Open the archive to restore a project."}
+                </p>
+                <button className="btn" onClick={() => (filtered ? reset() : setFilter("archived"))}>
+                  {filtered ? "Show all projects" : "View archive"}
+                </button>
+                {!filtered &&
+                  workspaces.map((w) => (
+                    <div key={w._id} className="library-create">
+                      {w.name}
+                      {createButton(w._id)}
                     </div>
                   ))}
-                </div>
-              )}
-            </>
-          )}
+              </section>
+            )}
+            {sections.map((section) => {
+              const collapsible = !filtered && sections.length > 1 && !!section.projects.length;
+              const folded = collapsible && !!collapsedSections[section.key];
+              return (
+                <section key={section.key} className="workspace-section">
+                  <div className="library-section-head">
+                    <h2 className="workspace-heading">
+                      {collapsible ? (
+                        <button
+                          className={`workspace-toggle ${folded ? "folded" : ""}`}
+                          aria-expanded={!folded}
+                          onClick={() => toggleSection(section.key)}
+                        >
+                          <Icon name="chevron" size={14} />
+                          {section.name}
+                        </button>
+                      ) : (
+                        section.name
+                      )}
+                    </h2>
+                    <span className="ws-count">{section.projects.length}</span>
+                    <span className="spacer" />
+                    {!filtered && createButton(section.key)}
+                  </div>
+                  {!folded && !!section.projects.length && (
+                    <div className="project-grid">
+                      {section.projects.map((p) => (
+                        <ProjectCard
+                          key={p._id}
+                          project={p}
+                          userId={me._id}
+                          setNav={setNav}
+                          onCover={chooseCover}
+                          stopServer={stopServerFor}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
           </>
-          )}
-        </div>
-        );
-      })}
-      </div>
+        )}
+      </main>
       {appChoice && (
         <AppChoice
           apps={appChoice.apps}

@@ -276,7 +276,7 @@ export const moveProject = mutation({
   handler: async (ctx, args) => {
     const userId = await resolveViewer(ctx, args);
     if (!userId) throw new Error("Not signed in");
-    const project = await ctx.db.get(args.projectId);
+    const project = await accessibleProject(ctx, args.projectId, userId);
     if (!project || project.createdBy !== userId) throw new Error("Only the project creator can move it");
     if (!(await isMember(ctx, args.workspaceId, userId))) throw new Error("You're not in that workspace");
     await ctx.db.patch(args.projectId, { workspaceId: args.workspaceId });

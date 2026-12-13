@@ -40,9 +40,9 @@ export function setFirstsUser(userId: string): void {
   currentUser = userId;
 }
 
-function read(): Record<string, number> {
+function read(userId = currentUser): Record<string, number> {
   try {
-    return JSON.parse(localStorage.getItem(`${KEY}.${currentUser}`) ?? "{}");
+    return JSON.parse(localStorage.getItem(`${KEY}.${userId}`) ?? "{}");
   } catch {
     return {};
   }
@@ -53,12 +53,12 @@ export function markFirst(key: FirstKey): void {
   const firsts = read();
   if (firsts[key]) return;
   firsts[key] = Date.now();
-  localStorage.setItem(`${KEY}.${currentUser}`, JSON.stringify(firsts));
+  try { localStorage.setItem(`${KEY}.${currentUser}`, JSON.stringify(firsts)); } catch { return; }
   // Same-window listeners (the home card) hear it immediately; the storage
   // event only fires cross-window.
   window.dispatchEvent(new CustomEvent("commons:first", { detail: { key } }));
 }
 
-export function hasFirst(key: FirstKey): boolean {
-  return Boolean(read()[key]);
+export function hasFirst(key: FirstKey, userId: string): boolean {
+  return Boolean(read(userId)[key]);
 }

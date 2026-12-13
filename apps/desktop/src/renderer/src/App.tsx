@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { SESSION_STORAGE_KEY } from "@commons/shared";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@commons/backend/convex/_generated/api";
-import type { Id } from "@commons/backend/convex/_generated/dataModel";
+import { useAgentMirror } from "./agents/useAgentMirror";
+import type { Doc, Id } from "@commons/backend/convex/_generated/dataModel";
 import SignIn from "./views/SignIn";
 import GuestView from "./views/GuestView";
+import type { LibraryView } from "./lib/projectLibrary";
 import ProjectList from "./views/ProjectList";
 import ProjectView from "./views/ProjectView";
 import Welcome from "./views/Welcome";
@@ -11,7 +14,7 @@ import { setFirstsUser } from "./lib/firsts";
 import ShortcutsHelp from "./views/ShortcutsHelp";
 import UpdateChip from "./views/UpdateChip";
 import CommandPalette from "./views/CommandPalette";
-import { clearStoredSession, getStoredSession, initials, type StoredSession } from "./lib/session";
+import { clearStoredSession, getStoredSession, type StoredSession } from "./lib/session";
 import { getRecents } from "./lib/recents";
 import { applyStoredPreviewAppearance } from "./lib/previewAppearance";
 import { initPanelGlow } from "./lib/panelGlow";
@@ -46,8 +49,98 @@ export default function App() {
   const shareToken = guestToken();
   if (shareToken) return <GuestView shareToken={shareToken} />;
 
-  const [session, setSession] = useState<StoredSession | null>(getStoredSession());
+  return <Account />;
+}
+
+function Account() {
+  const [session, setSession] = useState(getStoredSession);
+  const me = useQuery(api.auth.validate, session ? { sessionToken: session.token } : "skip");
+  const touch = useMutation(api.auth.touch);
+  const signOut = useMutation(api.auth.signOut);
+  // Keep a link that arrived while credentials were being validated.
+  const [link, setLink] = useState<Nav | null>(null);
+  useEffect(
+    () =>
+      window.commons?.onDeepLink((next) =>
+        setLink({
+          screen: "project",
+          projectId: next.projectId as Id<"projects">,
+          view: next.view,
+          frameId: next.frameId as Id<"frames"> | undefined,
+          threadId: next.threadId as Id<"threads"> | undefined,
+        })
+      ),
+    []
+  );
+  const clearNavigation = () => {
+    setFirstsUser("");
+    window.commons?.setMenuRecents([]);
+    setLink(null);
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  };
+  const reset = () => {
+    clearStoredSession();
+    clearNavigation();
+    setSession(null);
+  };
+  useEffect(() => {
+    const syncSession = (event: StorageEvent) => {
+      if (event.key !== SESSION_STORAGE_KEY && event.key !== null) return;
+      const current = getStoredSession();
+      if (current?.token === session?.token) return;
+      clearNavigation();
+      setSession(current);
+    };
+    window.addEventListener("storage", syncSession);
+    return () => window.removeEventListener("storage", syncSession);
+  }, [session]);
+  useEffect(() => {
+    if (session && me === null && getStoredSession()?.token === session.token) reset();
+  }, [session, me]);
+  useEffect(() => {
+    if (session) void touch({ sessionToken: session.token }).catch(() => {});
+  }, [session, touch]);
+
+  if (session && me === undefined) return <div className="center-screen hint">Opening Commons…</div>;
+  if (!session || !me) return <SignIn onSignedIn={setSession} />;
+  return (
+    <Workspace
+      key={me._id}
+      me={me}
+      session={session}
+      link={link}
+      doSignOut={() => {
+        void signOut({ sessionToken: session.token }).catch(() => {});
+        reset();
+      }}
+    />
+  );
+}
+
+// Mount navigation only after identity has been verified. Changing accounts
+// drops the previous user's in-memory tabs, selections and event listeners.
+function Workspace({
+  me,
+  session,
+  link,
+  doSignOut,
+}: {
+  me: Doc<"users">;
+  session: StoredSession;
+  link: Nav | null;
+  doSignOut: () => void;
+}) {
+  useLayoutEffect(() => {
+    setFirstsUser(me._id);
+    return () => setFirstsUser("");
+  }, [me._id]);
+  useAgentMirror(me._id, session.token);
+  // Preserve the library when jumping into a project, without leaving
+  // the grid or its subscriptions mounted behind the canvas.
+  const library = useRef<LibraryView>({ query: "", filter: "all", status: "", order: "recent", scrollTop: 0 });
+  const [stored] = useState(() => loadTabs(me._id));
   const [nav, setNavState] = useState<Nav>(() => {
+    if (link) return link;
     // Browser links target app state via the hash (#p=<id>&view=…&thread=…);
     // the desktop app uses commons:// deep links instead.
     const params = new URLSearchParams(window.location.hash.slice(1));
@@ -62,7 +155,7 @@ export default function App() {
       };
     }
     // No deep link: land on the last active tab from the previous session.
-    const stored = loadTabs();
+
     if (stored.active !== "home") {
       return { screen: "project", projectId: stored.active as Id<"projects">, view: "canvas" };
     }
@@ -72,7 +165,13 @@ export default function App() {
   // Open-project tabs (Figma-style). Tabs are navigation state only: the
   // active tab mounts, background tabs are just entries. Each tab remembers
   // its own view/frame/thread so switching back lands where you left.
-  const [tabs, setTabs] = useState<ProjectTab[]>(() => loadTabs().tabs);
+  const [tabs, setTabs] = useState<ProjectTab[]>(() => {
+    if (nav.screen !== "project" || stored.tabs.some((tab) => tab.id === nav.projectId)) return stored.tabs;
+    return [
+      ...stored.tabs,
+      { id: nav.projectId, name: getRecents(me._id).find((r) => r.id === nav.projectId)?.name ?? "Project" },
+    ];
+  });
   const navRef = useRef(nav);
   navRef.current = nav;
   const tabsRef = useRef(tabs);
@@ -89,7 +188,7 @@ export default function App() {
       setTabs((t) =>
         t.some((tab) => tab.id === id)
           ? t
-          : [...t, { id, name: getRecents().find((r) => r.id === id)?.name ?? "Project" }]
+          : [...t, { id, name: getRecents(me._id).find((r) => r.id === id)?.name ?? "Project" }]
       );
     }
     setNavState(resolved);
@@ -119,9 +218,8 @@ export default function App() {
     selectTab(order[(i + dir + order.length) % order.length]);
   };
 
-  useEffect(() => saveTabs(tabs, activeId), [tabs, activeId]);
+  useEffect(() => saveTabs(me._id, tabs, activeId), [me._id, tabs, activeId]);
 
-  // A deep-linked or restored project gets its tab on first render.
   // Cursor-following warmth on panels and popovers (one delegated listener).
   useEffect(() => initPanelGlow(), []);
 
@@ -145,22 +243,11 @@ export default function App() {
     });
   }, []);
 
-  useEffect(() => {
-    if (nav.screen === "project") {
-      const id = nav.projectId as string;
-      setTabs((t) =>
-        t.some((tab) => tab.id === id)
-          ? t
-          : [...t, { id, name: getRecents().find((r) => r.id === id)?.name ?? "Project" }]
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   // ⌃Tab / ⌃⇧Tab and ⌘⇧[ / ⌘⇧] cycle tabs (the browser/Figma idiom; ⌘1/⌘2
   // stay with Canvas/Prototype).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
       if (e.ctrlKey && !e.metaKey && e.key === "Tab") {
         e.preventDefault();
         cycleTab(e.shiftKey ? -1 : 1);
@@ -174,42 +261,17 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const tabStrip = (
-    <TabBar
-      tabs={tabs}
-      active={activeId}
-      onSelect={selectTab}
-      onClose={closeTab}
-    />
-  );
-  const me = useQuery(api.auth.validate, session ? { sessionToken: session.token } : "skip");
-  // The milestones ledger needs the user before any mark or read.
+  const tabStrip = <TabBar tabs={tabs} active={activeId} onSelect={selectTab} onClose={closeTab} />;
   useEffect(() => {
-    if (me) setFirstsUser(me._id);
-  }, [me?._id]);
-  const touch = useMutation(api.auth.touch);
-  const signOut = useMutation(api.auth.signOut);
-
-  useEffect(() => {
-    // Absent when the renderer runs in a plain browser (web-fallback viewer).
-    if (!window.commons) return;
-    return window.commons.onDeepLink((link) => {
-      setNav({
-        screen: "project",
-        projectId: link.projectId as Id<"projects">,
-        view: link.view,
-        frameId: link.frameId as Id<"frames"> | undefined,
-        threadId: link.threadId as Id<"threads"> | undefined,
-      });
-    });
-  }, []);
+    if (link && link !== navRef.current) setNav(link);
+  }, [link]);
 
   // Native menu bar: navigation actions land here; view-local ones (zoom,
   // overlays) re-broadcast as window events for whichever surface is mounted.
   useEffect(() => {
     applyStoredPreviewAppearance();
     if (!window.commons) return;
-    window.commons.setMenuRecents(getRecents());
+    window.commons.setMenuRecents(getRecents(me._id));
     return window.commons.onMenuAction((action) => {
       switch (action.type) {
         case "new-project":
@@ -219,7 +281,9 @@ export default function App() {
           setNav({ screen: "project", projectId: action.projectId as Id<"projects">, view: "canvas" });
           break;
         case "set-view":
-          setNav((prev) => (prev.screen === "project" ? { ...prev, view: action.view } : prev));
+          setNav((prev) =>
+            prev.screen === "project" ? { screen: "project", projectId: prev.projectId, view: action.view } : prev
+          );
           break;
         case "cycle-tab":
           cycleTab(action.dir);
@@ -229,48 +293,6 @@ export default function App() {
       }
     });
   }, []);
-
-  useEffect(() => {
-    if (session) void touch({ sessionToken: session.token }).catch(() => {});
-  }, [session, touch]);
-
-  // Finalize mirrored agent sessions orphaned by a previous quit/crash of this
-  // host — anything not alive in the main process can't still be running.
-  const reconcileAgentSessions = useMutation(api.agentSessions.reconcileHost);
-  const meId = me?._id;
-  useEffect(() => {
-    if (!meId || !window.commons) return;
-    window.commons.listAgentSessions().then((list) => {
-      const activeMirrorIds = list
-        .map((info) => info.context.mirrorSessionId)
-        .filter((id): id is string => !!id) as Id<"agentSessions">[];
-      void reconcileAgentSessions({ hostUserId: meId, activeMirrorIds }).catch(() => {});
-    });
-  }, [meId, reconcileAgentSessions]);
-
-  // Stored token no longer valid (signed out elsewhere, db reset) — sign in again.
-  useEffect(() => {
-    if (session && me === null) {
-      clearStoredSession();
-      setSession(null);
-    }
-  }, [session, me]);
-
-  // A stored session validating (me === undefined) is almost certainly about
-  // to succeed — hold a quiet blank beat instead of flashing the sign-in
-  // card at every launch. SignIn renders only with no session or a dead one.
-  if (session && me === undefined) {
-    return <div className="center-screen" />;
-  }
-  if (!session || !me) {
-    return <SignIn onSignedIn={setSession} />;
-  }
-
-  const doSignOut = () => {
-    void signOut({ sessionToken: session.token }).catch(() => {});
-    clearStoredSession();
-    setSession(null);
-  };
 
   if (nav.screen === "project") {
     return (
@@ -285,7 +307,6 @@ export default function App() {
           onProjectName={(id, name) => setTabs((t) => t.map((x) => (x.id === id ? { ...x, name } : x)))}
           onSignOut={doSignOut}
         />
-        <CommandPalette me={me} setNav={setNav} />
         <UpdateChip />
       </>
     );
@@ -293,7 +314,7 @@ export default function App() {
 
   return (
     <>
-      <ProjectList me={me} setNav={setNav} onSignOut={doSignOut} tabStrip={tabStrip} />
+      <ProjectList library={library} me={me} setNav={setNav} onSignOut={doSignOut} tabStrip={tabStrip} />
       <ShortcutsHelp />
       <Welcome me={me} />
       <CommandPalette me={me} setNav={setNav} />

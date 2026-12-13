@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@commons/backend/convex/_generated/api";
 import type { Doc } from "@commons/backend/convex/_generated/dataModel";
 import type { ThreadWithMessages } from "./types";
-import Composer from "./Composer";
+import Icon from "../components/icons";
+import { toast } from "../lib/toast";
+import Composer, { type ReplyDraft } from "./Composer";
 import GuestComposer from "./GuestComposer";
 import { postGuestReply } from "../lib/guestApi";
 import MessageText from "./MessageText";
@@ -12,6 +14,12 @@ import { openUrl } from "../lib/openUrl";
 
 interface Props {
   thread: ThreadWithMessages;
+  location: string;
+  position: number;
+  total: number;
+  onPrevious: () => void;
+  onNext: () => void;
+  drafts: Map<string, ReplyDraft>;
   /** Null in guest mode: the viewer is whoever holds the link. */
   me: Doc<"users"> | null;
   /** Present in guest mode: the share token, which is also the credential. */
@@ -22,64 +30,135 @@ interface Props {
   onClose: () => void;
   /** Present when the project has a local repo — sends this thread to a coding agent. */
   onSendToAgent?: () => void;
-  /** The project's /p/<token> web page, when shared — enables ticket-to-pixel links. */
+  /** Base guest link, provided only while sharing is active. */
   webLinkBase?: string;
 }
 
-export default function ThreadPanel({ thread, me, guestToken, users, mentionUsers, onClose, onSendToAgent, webLinkBase }: Props) {
+export default function ThreadPanel({
+  thread,
+  location,
+  position,
+  total,
+  onPrevious,
+  onNext,
+  drafts,
+  me,
+  guestToken,
+  users,
+  mentionUsers,
+  onClose,
+  onSendToAgent,
+  webLinkBase,
+}: Props) {
   const reply = useMutation(api.comments.reply);
   const setResolved = useMutation(api.comments.setResolved);
   const resolved = !!thread.resolvedAt;
   const [webCopied, setWebCopied] = useState(false);
 
+  const [busy, setBusy] = useState(false);
+  const messages = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  useEffect(() => {
+    const el = messages.current;
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+  }, [thread.messages.length]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(`${webLinkBase}?thread=${thread._id}`);
+      setWebCopied(true);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setWebCopied(false), 1500);
+    } catch {
+      toast("Couldn’t copy the link. Allow clipboard access and try again.", { tone: "error" });
+    }
+  };
+  const toggleResolved = async () => {
+    if (!me || busy) return;
+    setBusy(true);
+    try {
+      await setResolved({
+        threadId: thread._id,
+        resolved: !resolved,
+        userId: me._id,
+        sessionToken: sessionToken(),
+      });
+    } catch {
+      toast("Couldn’t update this thread. Check your connection and try again.", { tone: "error" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = (draft: ReplyDraft) => {
+    if (draft.body) drafts.set(thread._id, draft);
+    else drafts.delete(thread._id);
+  };
+  const canMove = total > (resolved ? 0 : 1);
   return (
-    <div className="thread-panel">
+    <section className="thread-panel" aria-label={`Discussion on ${location}`}>
       <header>
-        <span>Thread {resolved && <span className="hint">· resolved</span>}</span>
-        <div style={{ display: "flex", gap: 6 }}>
-          {webLinkBase && (
+        <strong title={location}>{location}</strong>
+        <span className="hint" aria-live="polite">
+          {resolved ? "Resolved" : `${position + 1} of ${total} open`}
+        </span>
+        {canMove && (
+          <>
             <button
-              className="btn ghost"
-              title="Copy a browser link to this exact thread — paste it into a ticket; no install or account needed to open"
-              onClick={() => {
-                void navigator.clipboard.writeText(`${webLinkBase}?thread=${thread._id}`);
-                setWebCopied(true);
-                setTimeout(() => setWebCopied(false), 1500);
-              }}
+              className="btn ghost icon-btn"
+              title="Previous open thread"
+              aria-label="Previous open thread"
+              onClick={onPrevious}
             >
-              {webCopied ? "Copied" : "Web link"}
+              <Icon name="previous" />
+            </button>
+            <button
+              className="btn ghost icon-btn"
+              title="Next open thread"
+              aria-label="Next open thread"
+              onClick={onNext}
+            >
+              <Icon name="next" />
+            </button>
+          </>
+        )}
+        <button className="btn ghost icon-btn" aria-label="Close thread" title="Close thread" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </header>
+      {(webLinkBase || me || onSendToAgent) && (
+        <div className="thread-actions">
+          {webLinkBase && (
+            <button className="btn ghost" title="Copy a link anyone can open" onClick={copy}>
+              <Icon name="link" size={14} />
+              {webCopied ? "Copied" : "Copy link"}
             </button>
           )}
           {onSendToAgent && (
-            <button className="btn ghost" title="Send this thread to a coding agent" onClick={onSendToAgent}>
-              ⚡ Agent
+            <button className="btn ghost" onClick={onSendToAgent}>
+              <Icon name="zap" size={14} />
+              Agent
             </button>
           )}
-          {/* Resolving is a write, so a guest doesn't get the button at all
-              rather than one that quietly does nothing. */}
           {me && (
-            <button
-              className="btn ghost"
-              title={resolved ? "Reopen" : "Resolve"}
-              onClick={() =>
-                setResolved({ threadId: thread._id, resolved: !resolved, userId: me._id, sessionToken: sessionToken() })
-              }
-            >
+            <button className="btn ghost thread-resolve" disabled={busy} onClick={toggleResolved}>
+              <Icon name="check" size={14} />
               {resolved ? "Reopen" : "Resolve"}
             </button>
           )}
-          <button className="btn ghost" onClick={onClose}>
-            ✕
-          </button>
         </div>
-      </header>
-      <div className="thread-messages">
+      )}
+      <div
+        className="thread-messages"
+        ref={messages}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickToBottom.current = el.scrollHeight - el.clientHeight - el.scrollTop < 36;
+        }}
+      >
         {thread.messages.map((message) => (
           <div className="msg" key={message._id}>
-            <span
-              className="avatar"
-              style={{ background: message.author?.avatarColor ?? "var(--text-tertiary)" }}
-            >
+            <span className="avatar" style={{ background: message.author?.avatarColor ?? "var(--text-tertiary)" }}>
               {initials(message.author?.name ?? message.guestName ?? "?")}
             </span>
             <div className="body">
@@ -93,11 +172,7 @@ export default function ThreadPanel({ thread, me, guestToken, users, mentionUser
               {message.imageUrls && message.imageUrls.length > 0 && (
                 <div className="msg-images">
                   {message.imageUrls.map((url, i) => (
-                    <button
-                      key={i}
-                      title="Open full size"
-                      onClick={() => openUrl(url)}
-                    >
+                    <button key={i} title="Open full size" onClick={() => openUrl(url)}>
                       <img src={url} alt={`attachment ${i + 1}`} />
                     </button>
                   ))}
@@ -111,14 +186,19 @@ export default function ThreadPanel({ thread, me, guestToken, users, mentionUser
         <Composer
           users={mentionUsers ?? users}
           me={me}
+          initial={drafts.get(thread._id)}
+          onDraft={save}
           placeholder="Reply…"
           submitLabel="Reply"
           onSubmit={async (body, mentions) => {
+            stickToBottom.current = true;
             await reply({ threadId: thread._id, authorId: me._id, body, mentions, sessionToken: sessionToken() });
           }}
         />
       ) : guestToken ? (
         <GuestComposer
+          initial={drafts.get(thread._id)?.body}
+          onDraft={(body) => save({ body, mentions: [] })}
           placeholder="Reply as a guest…"
           submitLabel="Reply"
           onSubmit={(name, body) => postGuestReply(guestToken, { threadId: thread._id, name, body })}
@@ -126,6 +206,6 @@ export default function ThreadPanel({ thread, me, guestToken, users, mentionUser
       ) : (
         <p className="thread-readonly">You're viewing a shared link, so you can read this thread but not reply.</p>
       )}
-    </div>
+    </section>
   );
 }

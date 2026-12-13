@@ -35,6 +35,8 @@
   --warning: #d9a03f;
   --danger: #d0655c;
   --comment: #c9944a;
+  --exploring: #82abe1;
+  --testing: #63b5a9;
 
   /* Type, shared with trycommons.app and bundled (lib/fonts.ts): Fraunces,
      soft and wonky, for display moments; Figtree for the tool; Shantell Sans,
@@ -50,6 +52,7 @@
   --text-xl: 20px;
 
   /* Shape */
+  --modal-scrim: rgba(0, 0, 0, 0.48);
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
@@ -109,7 +112,9 @@
   --success: #2e7d4f;
   --warning: #a8721f;
   --danger: #bf4940;
-  --comment: #a8712c;
+  --comment: #88591f;
+  --exploring: #426eab;
+  --testing: #2a776d;
 
   --shadow-panel: 0 8px 32px rgba(50, 45, 25, 0.15);
 

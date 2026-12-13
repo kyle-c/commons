@@ -60,6 +60,7 @@ export default defineSchema({
     error: v.optional(v.string()),
   })
     .index("by_state", ["state"])
+    .index("by_expiry", ["expiresAt"])
     .index("by_email_token", ["emailToken"]),
 
   // Emails allowed to join on their first Google sign-in. An invite may also
@@ -177,7 +178,7 @@ export default defineSchema({
     // Unguessable key for Commons-hosted preview URLs (/preview/<token>/…).
     previewToken: v.optional(v.string()),
     // Web share (SNAP-4/DL-3 lite): anyone with /p/<shareToken> gets the
-    // read-only snapshot canvas + threads. Minted/revoked in Sharing.
+    // guest canvas and commenting. Minted/revoked in Sharing.
     shareToken: v.optional(v.string()),
     archivedAt: v.optional(v.number()),
     // Shared lifecycle label ("what kind of feedback is wanted here").
@@ -192,7 +193,8 @@ export default defineSchema({
       )
     ),
   }).index("by_share_token", ["shareToken"])
-    .index("by_preview_token", ["previewToken"]),
+    .index("by_preview_token", ["previewToken"])
+    .index("by_workspace_creator", ["workspaceId", "createdBy"]),
 
   // Where each teammate's working copy of a project lives, per machine —
   // paths only mean something on the device that created them (a stale
@@ -215,6 +217,7 @@ export default defineSchema({
   agentSessions: defineTable({
     projectId: v.id("projects"),
     hostUserId: v.id("users"),
+    hostMachineId: v.optional(v.string()),
     adapter: v.string(),
     title: v.string(),
     status: v.union(
@@ -508,6 +511,7 @@ export default defineSchema({
     resolvedAt: v.optional(v.number()),
   })
     .index("by_project", ["projectId"])
+    .index("by_project_resolved", ["projectId", "resolvedAt"])
     .index("by_frame", ["frameId"]),
 
   messages: defineTable({
@@ -553,6 +557,7 @@ export default defineSchema({
     previousVisitAt: v.optional(v.number()),
   })
     .index("by_project", ["projectId"])
+    .index("by_project_seen", ["projectId", "lastSeenAt"])
     .index("by_user_project", ["userId", "projectId"]),
 
   // Crash/error reports from installed apps (POST /api/error). With builds
