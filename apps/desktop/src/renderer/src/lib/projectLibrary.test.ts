@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { searchScore } from "./search";
-import { projectLibrary, type ProjectCardData } from "./projectLibrary";
+import { projectTint, projectLibrary, type ProjectCardData } from "./projectLibrary";
 
 function card(name: string, options: Partial<ProjectCardData> = {}): ProjectCardData {
   return {
@@ -67,4 +67,21 @@ describe("project discovery", () => {
     expect(searchScore("sign in", "Sign", "out")).toBe(0);
     expect(searchScore("home /start", "Home", "/start/page")).toBeGreaterThan(0);
   });
+});
+
+it("scopes all collections including the archive to the chosen workspace", () => {
+  const mixed = [
+    ...projects,
+    card("Other", { workspaceId: "empty" as ProjectCardData["workspaceId"], pinned: true }),
+  ];
+  const scoped = projectLibrary(mixed, workspaces, "", "all", "", "recent", "empty");
+  expect(scoped.counts).toEqual({ all: 1, pinned: 1, archived: 0, discussions: 0 });
+  expect(scoped.sections).toHaveLength(1);
+  expect(scoped.sections[0].projects[0].name).toBe("Other");
+});
+
+it("picks chromatic brand colors and falls back to a stable theme token", () => {
+  const unsafe = ["url(https://example.com)", "#ffffff", "#333333"];
+  expect(projectTint(card("A", { brandColors: unsafe }))).toBe(projectTint(card("A")));
+  expect(projectTint(card("A", { brandColors: [...unsafe, "#AB3020"] }))).toBe("#AB3020");
 });

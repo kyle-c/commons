@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listShortcuts, registerShortcut } from "../lib/shortcuts";
 
-const KEY_LABELS: Record<string, string> = { escape: "esc", "=": "+" };
+const KEY_LABELS: Record<string, string> = { escape: "esc", "=": "+", arrowleft: "←", arrowright: "→" };
 
 /** "?" opens a cheat sheet generated from whatever shortcuts are registered. */
 export default function ShortcutsHelp() {

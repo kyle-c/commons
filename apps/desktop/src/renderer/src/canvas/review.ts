@@ -1,6 +1,24 @@
 type Point = { x: number; y: number };
 type Size = { width: number; height: number };
 
+/** Bounds include the frame headers. Leave room for section titles above
+ * and the fixed-size captions and floating tool dock below. */
+export function fitCanvasViewport(view: Size, bounds: Point & Size, maxScale = 1) {
+  const top = Math.min(72, view.height * 0.18);
+  const bottom = Math.min(112, view.height * 0.3);
+  const side = Math.min(64, view.width * 0.12);
+  const availableHeight = view.height - top - bottom;
+  const scale = Math.max(
+    0.05,
+    Math.min((view.width - side * 2) / bounds.width, availableHeight / bounds.height, maxScale)
+  );
+  return {
+    scale,
+    x: view.width / 2 - (bounds.x + bounds.width / 2) * scale,
+    y: top + availableHeight / 2 - (bounds.y + bounds.height / 2) * scale,
+  };
+}
+
 /** Keep the entire screen beside the discussion on desktop. Narrow windows
  * use a bottom sheet instead. A free pin has no enclosing screen. */
 export function reviewViewport(view: Size, point: Point, screen?: Size) {

@@ -137,7 +137,7 @@ function Workspace({
   useAgentMirror(me._id, session.token);
   // Preserve the library when jumping into a project, without leaving
   // the grid or its subscriptions mounted behind the canvas.
-  const library = useRef<LibraryView>({ query: "", filter: "all", status: "", order: "recent", scrollTop: 0 });
+  const library = useRef<LibraryView>({ query: "", filter: "all", status: "", order: "recent", workspace: "", scrollTop: 0 });
   const [stored] = useState(() => loadTabs(me._id));
   const [nav, setNavState] = useState<Nav>(() => {
     if (link) return link;

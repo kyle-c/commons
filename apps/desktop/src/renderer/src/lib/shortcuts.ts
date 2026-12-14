@@ -11,6 +11,7 @@ interface Shortcut {
   meta: boolean;
   description?: string;
   handler: ShortcutHandler;
+  when?: (e: KeyboardEvent) => boolean;
 }
 
 const shortcuts = new Set<Shortcut>();
@@ -24,7 +25,11 @@ function ensureListener(): void {
     if (e.defaultPrevented || e.isComposing || e.altKey || document.querySelector("dialog[open]")) return;
     if (["TEXTAREA", "INPUT", "SELECT"].includes(target.tagName) || target.isContentEditable) return;
     for (const shortcut of shortcuts) {
-      if (e.key.toLowerCase() === shortcut.key && (e.metaKey || e.ctrlKey) === shortcut.meta) {
+      if (
+        (e.key === " " ? "space" : e.key.toLowerCase()) === shortcut.key &&
+        (e.metaKey || e.ctrlKey) === shortcut.meta
+      ) {
+        if (shortcut.when && !shortcut.when(e)) continue;
         e.preventDefault();
         shortcut.handler(e);
       }
@@ -35,7 +40,7 @@ function ensureListener(): void {
 export function registerShortcut(
   key: string,
   handler: ShortcutHandler,
-  opts: { meta?: boolean; description?: string } = {}
+  opts: { meta?: boolean; description?: string; when?: Shortcut["when"] } = {}
 ): () => void {
   ensureListener();
   const shortcut: Shortcut = {
@@ -43,6 +48,7 @@ export function registerShortcut(
     meta: opts.meta ?? false,
     description: opts.description,
     handler,
+    when: opts.when,
   };
   shortcuts.add(shortcut);
   return () => {

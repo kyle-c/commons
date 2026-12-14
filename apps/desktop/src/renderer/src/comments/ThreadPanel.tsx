@@ -106,7 +106,7 @@ export default function ThreadPanel({
           <>
             <button
               className="btn ghost icon-btn"
-              title="Previous open thread"
+              title="Previous open thread (←)"
               aria-label="Previous open thread"
               onClick={onPrevious}
             >
@@ -114,7 +114,7 @@ export default function ThreadPanel({
             </button>
             <button
               className="btn ghost icon-btn"
-              title="Next open thread"
+              title="Next open thread (→)"
               aria-label="Next open thread"
               onClick={onNext}
             >
@@ -126,6 +126,11 @@ export default function ThreadPanel({
           <Icon name="close" />
         </button>
       </header>
+      {!resolved && total > 1 && (
+        <div className="thread-progress" aria-hidden>
+          <span style={{ width: `${100 * (position + 1) / total}%` }} />
+        </div>
+      )}
       {(webLinkBase || me || onSendToAgent) && (
         <div className="thread-actions">
           {webLinkBase && (

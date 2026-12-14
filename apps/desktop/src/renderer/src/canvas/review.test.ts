@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { reviewOrder, reviewViewport } from "./review";
+import { fitCanvasViewport, reviewOrder, reviewViewport } from "./review";
 
 const recent = { _id: "b", _creationTime: 2 };
 const older = { _id: "a", _creationTime: 1 };
@@ -39,4 +39,21 @@ it("fits the screen beside the desktop panel or above the mobile sheet", () => {
 
 it("centers an unanchored canvas pin independently of the frame list", () => {
   expect(reviewViewport({ width: 390, height: 800 }, { x: 100, y: -100 })).toEqual({ x: 115, y: 280, scale: 0.8 });
+});
+
+it("keeps overview captions above the tool dock and centers layouts with negative coordinates", () => {
+  const view = { width: 1460, height: 872 };
+  const bounds = { x: -150, y: -415, width: 2200, height: 2600 };
+  const { x, y, scale } = fitCanvasViewport(view, bounds);
+  expect(x + (bounds.x + bounds.width / 2) * scale).toBeCloseTo(view.width / 2);
+  expect(y + bounds.y * scale).toBeCloseTo(72);
+  expect(y + (bounds.y + bounds.height) * scale).toBeCloseTo(view.height - 112);
+});
+
+it("caps first-paint zoom and fits wide screens in narrow windows", () => {
+  const phone = { width: 390, height: 844, x: 0, y: 0 };
+  expect(fitCanvasViewport({ width: 1440, height: 980 }, phone, 0.6).scale).toBe(0.6);
+  const { x, scale } = fitCanvasViewport(phone, { ...phone, width: 1800 });
+  expect(x).toBeGreaterThan(0);
+  expect(x + 1800 * scale).toBeLessThan(phone.width);
 });

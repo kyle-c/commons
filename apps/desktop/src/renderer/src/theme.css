@@ -3,31 +3,31 @@
    All colors come from here. */
 :root {
   /* Surfaces — deep warm charcoal with a moss undertone */
-  --bg-app: #1a1b17;
-  --bg-panel: #21221d;
-  --bg-panel-raised: #272822;
-  --bg-canvas: #141511;
-  --canvas-dot: #3d3e35; /* present on the canvas without competing with the work */
-  --bg-input: #2b2c25;
-  --bg-hover: #2b2c25;
-  --bg-active: #33342c;
+  --bg-app: #191a18;
+  --bg-panel: #222321;
+  --bg-panel-raised: #2b2c29;
+  --bg-canvas: #171816;
+  --canvas-dot: #373835; /* present on the canvas without competing with the work */
+  --bg-input: #30312d;
+  --bg-hover: #30312d;
+  --bg-active: #393a34;
 
   /* Borders */
-  --border-subtle: #2a2b24;
-  --border-default: #363730;
-  --border-strong: #46473d;
+  --border-subtle: #31322e;
+  --border-default: #3e403a;
+  --border-strong: #53554d;
 
   /* Text — warm off-whites, not clinical gray */
-  --text-primary: #edebe0;
-  --text-secondary: #a3a195;
-  --text-tertiary: #8a887c; /* 4.8:1 on --bg-app; #716f64 was 3.4:1 */
-  --text-inverse: #1a1b17;
+  --text-primary: #f5f3eb;
+  --text-secondary: #b9b9ac;
+  --text-tertiary: #9b9d92; /* 4.8:1 on --bg-app; #716f64 was 3.4:1 */
+  --text-inverse: #191a18;
 
   /* Burnt orange. Deliberately redder than --comment bronze (#c9944a) so the
      brand's two warm roles stay separable: accent = what you can act on,
      bronze = where discussion lives. */
-  --accent: #c8743f;
-  --accent-hover: #d98a54;
+  --accent: #ee9964;
+  --accent-hover: #f29962;
   --accent-muted: rgba(200, 116, 63, 0.16);
 
   /* Semantic — status colors from the brand sheet; comment warmth is bronze */
@@ -53,7 +53,7 @@
 
   /* Shape */
   --modal-scrim: rgba(0, 0, 0, 0.48);
-  --radius-sm: 4px;
+  --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --shadow-panel: 0 8px 32px rgba(8, 8, 4, 0.55);
@@ -62,19 +62,25 @@
      into. Primary wears the bright ember with ink type in both modes. */
   --btn-edge: #0c0d0a;
   --btn-ledge: #0c0d0a;
-  --btn-primary-bg: #d98a54;
-  --btn-primary-bg-hover: #e39a68;
-  --btn-primary-ink: #1a1b17;
+  --btn-primary-bg: #f29962;
+  --btn-primary-bg-hover: #ffa975;
+  --btn-primary-ink: #191a18;
 
-  /* Sheets: anything you can pick up (panels, popovers, the canvas dock, the
-     minimap, the screens on the canvas) carries the same ink edge and a
-     ledge, with a soft drop for things that float. */
+  /* A soft edge on working surfaces. Only primary actions carry an ink ledge. */
   --radius-sheet: 14px;
   /* In dark mode an ink edge vanishes into the canvas, so sheets take a warm
      grey edge over a black ledge; in light mode both are ink. */
-  --sheet-edge: #5d5e53;
+  --rail: #20211f;
+  --mount-0: #6a92bc;
+  --mount-1: #8baa87;
+  --mount-2: #c39d72;
+  --mount-3: #a38cc5;
+  --mount-4: #ce8d81;
+  --mount-5: #6ea8a6;
+  --mount-weight: 23%;
+  --sheet-edge: #494b44;
   --sheet-ledge: #0c0d0a;
-  --shadow-sheet: 0 4px 0 var(--sheet-ledge), 0 16px 36px rgba(8, 8, 4, 0.5);
+  --shadow-sheet: 0 2px 6px rgba(0,0,0,.2), 0 16px 46px rgba(0,0,0,.35);
   --shadow-card: 0 1px 2px rgba(8, 8, 4, 0.3), 0 10px 26px rgba(8, 8, 4, 0.28);
   --shadow-screen: 0 8px 16px rgba(0, 0, 0, 0.35);
 }
@@ -83,28 +89,28 @@
    (lib/theme.ts); the default follows the system appearance. */
 :root[data-theme="light"] {
   /* Surfaces */
-  --bg-app: #f3f0e8;
-  --bg-panel: #fbf9f4;
-  --bg-panel-raised: #f6f3ec;
-  --bg-canvas: #f3f0e8; /* the site's sand: ink-edged screens no longer need a darker table */
-  --canvas-dot: #d3cdbc;
-  --bg-input: #ece8dd;
-  --bg-hover: #ece9df;
-  --bg-active: #e2ddcf;
+  --bg-app: #faf9f6;
+  --bg-panel: #ffffff;
+  --bg-panel-raised: #faf9f6;
+  --bg-canvas: #f3f2ed; /* the site's sand: ink-edged screens no longer need a darker table */
+  --canvas-dot: #d6d4cb;
+  --bg-input: #f2f1ec;
+  --bg-hover: #efeee9;
+  --bg-active: #e9e7df;
 
   /* Borders */
-  --border-subtle: #e6e2d6;
-  --border-default: #d8d3c4;
-  --border-strong: #beb8a5;
+  --border-subtle: #e9e7df;
+  --border-default: #dbd9d1;
+  --border-strong: #c1bfb6;
 
   /* Text */
-  --text-primary: #26251e;
-  --text-secondary: #5c5a4f;
-  --text-tertiary: #6f6d60; /* 4.6:1 on --bg-app; #8f8d80 was 3.2:1 */
-  --text-inverse: #fbf9f4;
+  --text-primary: #25251f;
+  --text-secondary: #5f6058;
+  --text-tertiary: #727268; /* 4.6:1 on --bg-app; #8f8d80 was 3.2:1 */
+  --text-inverse: #ffffff;
 
   /* Accent: deeper ember for contrast on paper */
-  --accent: #9c531f;
+  --accent: #ac4b19;
   --accent-hover: #84441a;
   --accent-muted: rgba(156, 83, 31, 0.13);
 
@@ -112,18 +118,20 @@
   --success: #2e7d4f;
   --warning: #a8721f;
   --danger: #bf4940;
-  --comment: #88591f;
+  --comment: #93511d;
   --exploring: #426eab;
   --testing: #2a776d;
 
   --shadow-panel: 0 8px 32px rgba(50, 45, 25, 0.15);
 
-  --btn-edge: #26251e;
-  --btn-ledge: #26251e;
-  --btn-primary-ink: #26251e;
-  --sheet-edge: #26251e;
-  --sheet-ledge: #26251e;
-  --shadow-sheet: 0 4px 0 var(--sheet-ledge), 0 16px 36px rgba(60, 50, 25, 0.16);
+  --btn-edge: #25251f;
+  --btn-ledge: #25251f;
+  --btn-primary-ink: #25251f;
+  --rail: #f2f1ec;
+  --mount-weight: 29%;
+  --sheet-edge: #d1d0c8;
+  --sheet-ledge: #b8b7ae;
+  --shadow-sheet: 0 2px 6px rgba(40,37,22,.04), 0 12px 36px rgba(40,37,22,.12);
   --shadow-card: 0 1px 2px rgba(60, 50, 25, 0.05), 0 10px 26px rgba(60, 50, 25, 0.07);
-  --shadow-screen: 0 8px 16px rgba(60, 50, 25, 0.16);
+  --shadow-screen: 0 2px 4px rgba(40,37,22,.09), 0 12px 24px rgba(40,37,22,.15);
 }

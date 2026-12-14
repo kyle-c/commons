@@ -5,6 +5,14 @@
  */
 
 const PATHS: Record<string, React.ReactNode> = {
+  more: <path strokeWidth="3.3" d="M5 12h.01M12 12h.01M19 12h.01" />,
+  sort: <path d="M8 20V4M4 8l4-4 4 4m4-4v16m-4-4 4 4 4-4" />,
+  expand: <path d="M9 4H4v5M15 20h5v-5M4 4l6 6m10 10-6-6M15 4h5v5M4 15v5h5" />,
+  history: <><path d="M3.5 11a8.6 8.6 0 1 1 2.2 7M3 5v6h6M12 7v5l3.5 2" /></>,
+  keyboard: <><rect x="2" y="5" width="20" height="14" rx="3" /><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15.5h8" /></>,
+  pointer: <path d="m4 3 16 10-7 1.5L9 21Z" />,
+  screens: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M5.8 8h.4m-.4 4h.4" /></>,
+  arrow: <path d="M4 12h16M14 6l6 6-6 6" />,
   close: <path d="m6 6 12 12M18 6 6 18" />,
   lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></>,
   next: <path d="m9 6 6 6-6 6" />,

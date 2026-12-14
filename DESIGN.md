@@ -17,18 +17,12 @@ Light mode is a first-class token set (`data-theme="light"`), never a special ca
 default follows the system appearance (`lib/theme.ts`); `⌘L` flips and pins a choice,
 and the account menu's "Match system appearance" hands it back.
 
-**Brand layer (2026-09-27, working chrome 2026-09-28).** The app speaks the same visual
-language as trycommons.app. The site's structural idea carries through: anything you can
-pick up is a *sheet* with an edge and a ledge (`--sheet-edge`, `--sheet-ledge`,
-`--shadow-sheet`): the screens on the canvas, every panel, popover, and chip that floats
-over them, the canvas dock, the minimap, and project cards. Controls inside the bars
-(tabs, the view switcher) take no outline: a heavy edge there reads as clunky beside the
-ghost tools, so the current tab is a quiet sand pill and the view switcher a sand trough
-with the current view pressed in ink. Share is the project
-chrome's one ember action, section and group names speak Fraunces, and nothing is set in
-tracked capitals. Toolbars stay ghost and the user's own screens stay unpainted; the
-screens people review are still the hero. The first pass (2026-09-27) covered only the
-edges, and the canvas screen still read as the old app, which is why the second exists.
+**Working surfaces.** Carry the warm palette and typography of trycommons.app
+through the application. Use a thin edge and soft shadow around floating surfaces.
+Give the primary action an ink edge and a short ledge. Keep the surrounding tools
+flat. The current view sits in ink, and Share remains the main project action.
+Use Fraunces for project names and section headings. A project’s own work supplies
+the imagery and color in its cover. Keep screenshots unfiltered.
 
 ## Typography
 
@@ -38,7 +32,7 @@ redirect). Each falls back to a system stack if loading fails.
 
 - **Interface** (`--font-ui`): Figtree, over the native stack. Everything in the tool.
 - **Display** (`--font-display`): Fraunces, pinned soft and wonky at 600. Editorial
-  display moments only: page titles like the home "Projects" h1, canvas section names,
+  display moments only: page titles like the home "All projects" h1, canvas section names,
   home group headings, empty-state heroes, the sign-in card. Never in controls, small
   labels, or body copy.
 - **Hand** (`--font-hand`): Shantell Sans at 500. Tips (`.gs-tip`), empty states, and
@@ -59,21 +53,19 @@ redirect). Each falls back to a system stack if loading fails.
   open-thread/comment affordances.
 - **Buttons** carry their own tokens (`--btn-edge`, `--btn-ledge`, `--btn-primary-bg`,
   `--btn-primary-ink`): primary wears the bright ember with ink type in both modes.
-- **Sheets** take `--sheet-edge` and `--sheet-ledge`: ink in light mode; in dark mode a
-  warm grey edge over a black ledge, because an ink edge vanishes into a dark canvas.
-- **Pressed and selected** is ink: the current view key and a toggled canvas mode fill
-  with `--text-primary` and take `--bg-panel` for their icon, inverting in dark mode.
-- Project card covers show the project itself: its own screens on a little table
-  (`components/ScreensCover`), each shaped like its frame, so a phone app fans out phones
-  and a web app stacks browser windows. The newest open comment is pinned where it was
-  left, and its opening line sits under the name in the marker hand. Uploaded covers
-  win; no screens yet is a dashed slot. Covers load thumbnails (`frameSnapshots.
-  thumbStorageId`), made at capture time or by home the first time it has to show a
-  full-size capture.
+- **Sheets** use `--sheet-edge` and `--shadow-sheet` for separation in both themes.
+- **Pressed and selected** controls fill with `--text-primary` and use `--bg-panel`
+  for their icons and labels.
+- **Project covers** use uploaded art when available. Otherwise show the lead
+  capture centered among phones or in front of a second desktop window. Place
+  the newest open comment pin where the author left it. Use initials when
+  there are no captures. Tint the background with a project color or a stable
+  theme swatch. Load thumbnails in the gallery and full captures on demand.
 
 ## Density & geometry
 
-- Controls are 28px tall; titlebar 44px; panel headers ~44px. This is a desktop mouse +
+- Compact controls are 28px tall. Gallery filters and dock tools are 34px tall.
+  The titlebar and panel headers are 44px tall. This is a desktop mouse +
   keyboard tool — do not inflate to touch sizes, do not shrink below 26px.
 - Radius scale: `--radius-sm` inputs/chips, `--radius-md` rows, `--radius-lg` inner
   cards, `--radius-sheet` (14px) for sheets (panels, popovers, the dock, the minimap,
@@ -82,9 +74,11 @@ redirect). Each falls back to a system stack if loading fails.
 
 ## Surfaces & patterns
 
-- **Titlebar:** the command strip. Text-label ghost buttons; the breadcrumb is the only
-  flexible child (ellipsizes; "Projects /" prefix drops below 1240px). Controls never
-  shrink or wrap. New titlebar items must justify their permanent cost.
+- **Titlebar** keeps the Commons button in reach while project tabs scroll.
+  Global search, collaboration and account controls stay on the right.
+- **Project controls** put Prototype, Canvas, Flow and Screens on the left.
+  Setup groups local code, links, draft previews, history and Figma. Keep
+  frequently used project panels and Share directly accessible.
 - **Popovers** (`titlebar-popover`): sheets, anchored top-right, 340px default. Section
   labels (`.pop-section`) are sentence case. Settings forms use
   `popover-form` (stacked: bold label → one-line hint → full-width input → inline
@@ -97,7 +91,7 @@ redirect). Each falls back to a system stack if loading fails.
 - **Buttons:** three tiers. Primary (`.btn.primary`, one per surface) is ember with an
   ink edge and a 2px ledge it sinks into on press; in the project chrome it is Share,
   labelled, and it stays pressed (`aria-expanded`) while its popover is open. Secondary
-  (`.btn`) is bordered on a soft ledge. Ghost (`.btn.ghost`, every toolbar and icon
+  (`.btn`) has a thin border and subtle shadow. Ghost (`.btn.ghost`, every toolbar and icon
   button) stays flat; a dense strip of pressable buttons is noise.
 - **Canvas screens** are sheets in canvas units: the edge thins to a hairline as you
   zoom out, like a printed sheet. The focused screen adds an ember band. Canvas section
@@ -132,13 +126,20 @@ Three surface layers, strict rules — never two siblings of the same layer at o
    A selected discussion yields to that slot and returns when the panel closes.
    Panels anchor to the edge their trigger lives on (right cluster → slide from right),
    so a panel always appears under its button.
-3. **Modals** open one at a time. Welcome, search and shortcut help use native
+3. **Modals** open one at a time. Welcome, search, screen browsing and shortcut help use native
    dialogs to hold focus. Escape closes the active dialog.
 
-On Home, keep project names in Fraunces and comment excerpts in Figtree. A project
-title opens the canvas. A comment excerpt opens its thread. Give the review panel
-352px on desktop. At 740px and below, put it in a bottom sheet and keep the
-referenced screen in the visible area above it.
+On Home, keep the workspace and collection controls available while the gallery
+scrolls. The gallery and list have the same actions. Project titles open the
+canvas, screen counts open the browser, and comment excerpts open their threads.
+Keep the filters, scroll position and project focus when returning to Home.
+
+Screen browsing uses saved captures. It should work without starting a server.
+Opening a route takes the user to Canvas. State frames open in Flow.
+
+Give the review panel 352px on desktop. At 740px and below, put it in a bottom
+sheet and keep the referenced screen in the visible area above it. Reserve
+enough room for the toolbar and screen labels when fitting the canvas.
 
 ## Keyboard-first
 
@@ -146,9 +147,15 @@ Every new surface registers a shortcut in `lib/shortcuts.ts` with a description
 (CLAUDE.md rule). Current map: `C` comment · `A` agent · `U` user tests · `⌘T` team ·
 `⌘I` inbox · `⌘L` theme · `⌘±/⌘0` zoom · `?` cheat sheet · `Esc` dismiss.
 
-On Home, `/` focuses project filters. `⌘K` jumps to a project and also searches
-screens and comments in the current project. `D` opens discussions. Arrow keys
-and Enter select search results and mentions.
+On Home, `/` focuses project filters and `V` switches between gallery and list.
+The down arrow moves from search to the first project. Arrow keys move between
+projects. Space previews a project’s screens. Enter opens the project.
+
+In a project, `P` opens Setup, `F` browses screens and `V` selects the pointer
+on the canvas. In the screen browser, `/` focuses the search field, arrows move
+between captures and Enter opens a selected result. `⌘K` searches across projects,
+screens and comments. `D` opens discussions. Left and right arrows step between
+open threads while reviewing, unless the user is typing.
 
 ## Motion
 

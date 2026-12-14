@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { COMMONS_FAVICON_HREF } from "@commons/shared";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@commons/backend/convex/_generated/api";
 import { setStoredSession, type StoredSession } from "../lib/session";
@@ -96,7 +97,9 @@ export default function SignIn({ onSignedIn }: { onSignedIn: (session: StoredSes
   return (
     <main className="center-screen">
       <section className="center-card sign-in" aria-labelledby="signin-heading" aria-busy={!!busy}>
-        <h1 id="signin-heading">Commons</h1>
+        <h1 id="signin-heading">
+          <img src={COMMONS_FAVICON_HREF} width={38} height={38} alt="" /> Commons
+        </h1>
         {!attempt ? (
           <>
             <p className="lede">Review live screens with your team.</p>

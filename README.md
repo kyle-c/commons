@@ -32,7 +32,11 @@ pnpm build
 
 ## What it does
 
-**Project review.** Press `/` on Home to filter by project, workspace, creator, or stack. Use Pinned, Open threads, and Archived to narrow the list. Recent activity puts pins first. Home remembers the current filters and scroll position while you switch tabs. In a project, `⌘K` finds projects, screens, routes, and comments. Press `D` for discussions. Use the arrows in a discussion to step through unresolved threads. Unsent replies stay in memory while that canvas is open.
+**Project library.** Choose a workspace or collection and press `/` to filter by project, workspace, creator, or stack. Press `V` to switch between gallery and list. Home remembers your filters and scroll position while you switch tabs.
+
+**Screen browser.** Hover over a project or focus its name and press Space. Inside a project, click Screens or press `F`. Browse saved captures with the arrows, press `/` to search for a screen or route, and press Enter on a result to open it in Canvas or Flow. Click a capture to inspect it at actual size.
+
+**Project review.** Press `⌘K` to find projects, screens, routes, and comments. Press `P` for project setup and `D` for discussions. In a discussion, use the left and right arrows to step through unresolved threads. Unsent replies stay in memory while that canvas is open.
 
 **Canvas.** Point a project at a local repo and Commons discovers its routes, spawns a dev server on a free port, and puts every screen on an infinite canvas as a live frame. Next.js, Expo, and Vite are auto-discovered; anything else that serves HTTP works via a `commons.json`. A monorepo with more than one app asks which one the project is instead of guessing. Teammates without the repo see the same screens through the project's deployed preview URL.
 

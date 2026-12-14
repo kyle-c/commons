@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 /**
  * One transient surface at a time, across components that share no state.
@@ -24,15 +24,19 @@ export function claimSurface(id: string): void {
 
 /** Claim the floor while `open`; yield whenever someone else claims it. */
 export function useSurfaceExclusivity(id: string, open: boolean, close: () => void): void {
+  // Keep listening while a child mounts and claims the surface. A fresh
+  // close callback on the parent must not briefly detach the listener.
+  const closeRef = useRef(close);
+  closeRef.current = close;
   useEffect(() => {
     if (open) claimSurface(id);
   }, [open, id]);
   useEffect(() => {
     if (!open) return;
     const onClaim = (e: Event) => {
-      if ((e as CustomEvent).detail?.id !== id) close();
+      if ((e as CustomEvent).detail?.id !== id) closeRef.current();
     };
     window.addEventListener(EVENT, onClaim);
     return () => window.removeEventListener(EVENT, onClaim);
-  }, [open, id, close]);
+  }, [open, id]);
 }

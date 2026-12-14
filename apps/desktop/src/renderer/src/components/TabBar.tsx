@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { COMMONS_FAVICON_HREF } from "@commons/shared";
 import Icon from "./icons";
 import type { ProjectTab } from "../lib/tabs";
 
@@ -27,7 +28,8 @@ export default function TabBar({
         title="Home"
         onClick={() => onSelect("home")}
       >
-        <Icon name="home" size={15} />
+        <img src={COMMONS_FAVICON_HREF} width="24" height="24" alt="" />
+        <span>Commons</span>
       </button>
       {tabs.map((tab) => (
         <div

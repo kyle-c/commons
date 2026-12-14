@@ -7,7 +7,7 @@ import type { ThreadWithMessages } from "../comments/types";
 import Composer, { type ReplyDraft } from "../comments/Composer";
 import GuestComposer from "../comments/GuestComposer";
 import { postGuestThread, storedGuestName } from "../lib/guestApi";
-import { reviewOrder, reviewViewport } from "./review";
+import { fitCanvasViewport, reviewOrder, reviewViewport } from "./review";
 import ThreadPanel from "../comments/ThreadPanel";
 import Minimap from "./Minimap";
 import { initials, sessionToken } from "../lib/session";
@@ -988,17 +988,12 @@ export default function CanvasView({
     const minX = Math.min(...target.map((f) => p(f).x));
     const minY = Math.min(...target.map((f) => p(f).y));
     const maxX = Math.max(...target.map((f) => p(f).x + f.width));
-    const maxY = Math.max(...target.map((f) => p(f).y + f.height));
-    const pad = 80;
-    const scale = Math.max(
-      0.05,
-      Math.min((el.clientWidth - pad * 2) / (maxX - minX), (el.clientHeight - pad * 2) / (maxY - minY), maxScale)
+    const maxY = Math.max(...target.map((f) => p(f).y + f.height + 30));
+    const next = fitCanvasViewport(
+      { width: el.clientWidth, height: el.clientHeight },
+      { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+      maxScale
     );
-    const next = {
-      scale,
-      x: (el.clientWidth - (maxX - minX) * scale) / 2 - minX * scale,
-      y: (el.clientHeight - (maxY - minY) * scale) / 2 - minY * scale,
-    };
     if (animate) animateVp(next);
     else setVp(next);
   };
@@ -1150,6 +1145,11 @@ export default function CanvasView({
   }, []);
 
   const canComment = Boolean(me || guestToken);
+  const selectPointer = () => {
+    setStickerMode(false);
+    setCommentMode(false);
+  };
+  useEffect(() => registerShortcut("v", selectPointer, { description: "Select tool" }), []);
   useEffect(() => {
     if (!canComment) return;
     return registerShortcut("c", () => {
@@ -1445,6 +1445,16 @@ export default function CanvasView({
   const selected = threads.find(t => t._id === selectedThread && (!t.frameId || byFrame.has(t.frameId))) ?? null;
   const selectedFrame = selected?.frameId ? byFrame.get(selected.frameId) : undefined;
 
+  const canStep = !!selected && !panelHidden && review.total > (selected.resolvedAt ? 0 : 1);
+  useEffect(() => {
+    if (!canStep) return;
+    const previous = registerShortcut("arrowleft", () => review.previous && selectRef.current(review.previous._id),
+      { description: "Previous open thread" });
+    const next = registerShortcut("arrowright", () => review.next && selectRef.current(review.next._id),
+      { description: "Next open thread" });
+    return () => { previous(); next(); };
+  }, [canStep, review.previous, review.next]);
+
   // Section regions: bounding box of each named section's frames (follows drags).
   const sectionBounds = new Map<string, { minX: number; minY: number; maxX: number; maxY: number }>();
   for (const frame of frames) {
@@ -1460,7 +1470,9 @@ export default function CanvasView({
   const SECTION_PAD = 40;
 
   // Far zoom: frame headers are unreadable — show big titles instead.
-  const farZoom = vp.scale < 0.25;
+  const farZoom = vp.scale >= 0.14 && vp.scale < 0.48;
+  const captionSpace = farZoom ? Math.max(0, 30 / vp.scale - SECTION_PAD) : 0;
+  const annotatedFrames = useMemo(() => new Set(annotations?.map(a => a.frameId)), [annotations]);
 
   const openPins = threads
     .filter((t) => !t.resolvedAt)
@@ -1504,7 +1516,7 @@ export default function CanvasView({
                 left: b.minX - SECTION_PAD,
                 top: b.minY - SECTION_PAD,
                 width: b.maxX - b.minX + SECTION_PAD * 2,
-                height: b.maxY - b.minY + SECTION_PAD * 2,
+                height: b.maxY - b.minY + SECTION_PAD * 2 + captionSpace,
               }}
             />
             <div
@@ -1512,6 +1524,7 @@ export default function CanvasView({
               style={{
                 left: b.minX - SECTION_PAD,
                 top: b.minY - SECTION_PAD - 8,
+                maxWidth: (b.maxX - b.minX + 2 * SECTION_PAD) * vp.scale,
                 transform: `scale(${1 / vp.scale})`,
                 transformOrigin: "0 100%",
               }}
@@ -1637,7 +1650,9 @@ export default function CanvasView({
           // Guests (web-share comments) have no author doc — use their name
           // and a stable neutral color instead of a "?" pin.
           const pinName = first?.author?.name ?? first?.guestName ?? "?";
-          const pinColor = first?.author?.avatarColor ?? "#9d9da6";
+          const pinColor = first?.author?.avatarColor ?? "var(--text-tertiary)";
+          const alignRight = viewRect && (viewRect.x + viewRect.width - pos.x) * vp.scale < 258;
+          const showBelow = viewRect && (pos.y - viewRect.y) * vp.scale < 150;
           return (
             <button
               key={thread._id}
@@ -1652,9 +1667,19 @@ export default function CanvasView({
               onMouseDown={(e) => e.stopPropagation()}
               onClick={() => setSelectedThread(thread._id)}
               aria-label={`Open thread from ${pinName}: ${first?.body.slice(0, 90) ?? "Attachment"}`}
-              title={`${pinName}: ${first?.body.slice(0, 160) ?? "Attachment"}`}
             >
               {initials(pinName)}
+              <span
+                aria-hidden
+                className="pin-peek"
+                style={{
+                  ...(alignRight ? { right: 0 } : { left: 0 }),
+                  ...(showBelow ? { top: "135%", bottom: "auto" } : {}),
+                }}
+              >
+                <b>{pinName}</b>
+                <span>{first?.body.slice(0, 180) || "Attachment"}</span>
+              </span>
             </button>
           );
         })}
@@ -1690,7 +1715,7 @@ export default function CanvasView({
             // Captions render at constant screen size (inverse-scaled), so
             // clamp to the frame's on-screen width or neighbors collide.
             const screenWidth = frame.width * vp.scale;
-            if (screenWidth < 40) return null;
+            if (screenWidth < 44 || (notesOn && annotatedFrames.has(frame._id))) return null;
             const shortTitle = frame.title.includes(" / ") ? frame.title.split(" / ").pop()! : frame.title;
             return (
               <div
@@ -1850,11 +1875,15 @@ export default function CanvasView({
         </div>
       )}
       <div className="canvas-toolbar" onMouseDown={(e) => e.stopPropagation()}>
+        <button className={`btn ghost icon-btn ${!commentMode && !stickerMode ? "active" : ""}`}
+          aria-label="Select" aria-pressed={!commentMode && !stickerMode} title="Select (V)" onClick={selectPointer}>
+          <Icon name="pointer" />
+        </button>
         {/* Absent for guests rather than present-and-dead: a control that
             opens a composer nothing can submit is worse than no control. */}
         {canComment && (
           <button
-            className={`btn ghost icon-btn ${commentMode ? "active" : ""}`}
+            className={`btn ghost comment-tool ${commentMode ? "active" : ""}`}
             aria-pressed={commentMode}
             aria-label="Comment"
             title="Comment mode (C)"
@@ -1863,7 +1892,7 @@ export default function CanvasView({
               setCommentMode((m) => !m);
             }}
           >
-            <Icon name="message" />
+            <Icon name="message" /><span>Comment</span>
           </button>
         )}
         {me && (
@@ -1890,9 +1919,11 @@ export default function CanvasView({
           </button>
         )}
 
+        <span className="tb-divider" />
         {(annotations?.length ?? 0) > 0 && (
           <button
             className={`btn ghost icon-btn ${notesOn ? "active" : ""}`}
+            aria-pressed={notesOn}
             aria-label="Design notes"
             title="Design notes: approved rationale under each screen"
             onClick={() => setNotesOn((on) => !on)}
@@ -1920,13 +1951,13 @@ export default function CanvasView({
         {/* Everything left of this changes what you're looking at; everything
             right of it changes how close you are. */}
         <span className="tb-divider" />
-        <button className="btn ghost zoom-step" title="Zoom out (⌘−)" onClick={() => zoomBy(0.8)}>
+        <button className="btn ghost zoom-step" aria-label="Zoom out" title="Zoom out (⌘−)" onClick={() => zoomBy(0.8)}>
           −
         </button>
-        <span className="zoom" title="⌘0 fits to content">
+        <button className="btn ghost zoom" title="Fit all screens" aria-label="Fit all screens" onClick={() => fitTo(frames)}>
           {Math.round(vp.scale * 100)}%
-        </span>
-        <button className="btn ghost zoom-step" title="Zoom in (⌘+)" onClick={() => zoomBy(1.25)}>
+        </button>
+        <button className="btn ghost zoom-step" aria-label="Zoom in" title="Zoom in (⌘+)" onClick={() => zoomBy(1.25)}>
           +
         </button>
       </div>

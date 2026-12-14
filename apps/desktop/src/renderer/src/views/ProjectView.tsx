@@ -26,6 +26,7 @@ import { playConnected, playDraftReady, playProposals, playThrow } from "../lib/
 import { markFirst } from "../lib/firsts";
 import GettingStarted from "./GettingStarted";
 import { claimSurface, useSurfaceExclusivity } from "../lib/surfaces";
+import ScreenBrowser from "./ScreenBrowser";
 import { registerShortcut } from "../lib/shortcuts";
 import { layoutFrames } from "../lib/frameLayout";
 import { flowPositions } from "../lib/flowLayout";
@@ -70,46 +71,8 @@ function buildThreadPrompt(thread: ThreadWithMessages, frame: Doc<"frames"> | un
   ].join("\n");
 }
 
-/**
- * Project setup, one quiet popover: your working copy on this machine and
- * the deployed preview URLs. An attention dot on the icon replaces the old
- * always-visible "Get this project / Locate / Preview URL ⚠" button row.
- */
-type SettingKey = "repo" | "preview" | "drafts" | "history" | "figma" | "share";
-
-/** One toolbar icon, one concern: a small anchored popover per setting. */
-function SettingPopover({
-  icon,
-  label,
-  attention,
-  open,
-  onOpenChange,
-  children,
-}: {
-  icon: IconName;
-  label: string;
-  attention?: boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  children: React.ReactNode;
-}) {
-  const wrapRef = useRef<HTMLDivElement>(null);
-  useClickOutside(wrapRef, () => onOpenChange(false), open);
-  return (
-    <div style={{ position: "relative" }} ref={wrapRef}>
-      <button
-        className={`btn ghost icon-btn ${open ? "active" : ""}`}
-        aria-label={label}
-        title={label}
-        onClick={() => onOpenChange(!open)}
-      >
-        <Icon name={icon} />
-        {attention && <span className="attention-dot" />}
-      </button>
-      {open && <div className="titlebar-popover setup-pop">{children}</div>}
-    </div>
-  );
-}
+type SetupItem = "repo" | "preview" | "drafts" | "history" | "figma";
+type SettingKey = "setup" | SetupItem | "share";
 
 /**
  * A dev server Commons didn't start, with the option to stop it.
@@ -1241,6 +1204,21 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   // And the mirror: a global menu opening closes this component's surfaces.
   useSurfaceExclusivity("project-setting", openSetting !== null, () => setOpenSettingRaw(null));
   useSurfaceExclusivity("project-panel", sidePanel !== null, () => setSidePanelRaw(null));
+  const setupRef = useRef<HTMLDivElement>(null);
+  const setupOpen = openSetting !== null && openSetting !== "share";
+  useClickOutside(setupRef, () => setOpenSetting(null), setupOpen);
+  useEffect(() => registerShortcut("p", () => {
+    const active = openSettingRef.current;
+    setOpenSetting(active && active !== "share" ? null : "setup");
+  }, { description: "Project setup" }), []);
+  useEffect(() => {
+    if (openSetting === "setup") setupRef.current?.querySelector<HTMLButtonElement>(".setup-list button")?.focus();
+  }, [openSetting]);
+  const [browseScreens, setBrowseScreens] = useState(false);
+  useEffect(() => {
+    if (!frames.length) return;
+    return registerShortcut("f", () => setBrowseScreens(true), { description: "Browse project screens" });
+  }, [frames.length]);
   const selectThread = (threadId: Id<"threads"> | null) => {
     if (threadId) setSidePanel(null);
     setNav({ ...nav, frameId: undefined, threadId: threadId ?? undefined });
@@ -1778,6 +1756,15 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
     chosenDevice ??
     (routeFrames.length > 0 && routeFrames.every((f) => f.width <= 500) ? DEVICES[0] : DEVICES[3]);
 
+  const setupItems: { key: SetupItem; icon: IconName; label: string }[] = [
+    { key: "repo", icon: "folder", label: repoPath ? "Code on this Mac" : "Get the code on this Mac" },
+    { key: "preview", icon: "link", label: "Preview link" },
+    { key: "drafts", icon: "branch", label: "Draft previews" },
+    { key: "history", icon: "history", label: "History" },
+    { key: "figma", icon: "frames", label: "Figma" },
+  ];
+  const needsSetup = !!window.commons && !repoPath && !project.previewUrl;
+  const teammates = activeUsers.filter((user) => user !== null && user._id !== me._id);
   const mentionUsers =
     project.visibility === "private"
       ? users.filter((u) => u._id === project.createdBy || (project.memberIds ?? []).includes(u._id))
@@ -1786,18 +1773,29 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
   return (
     <div className="app">
       <CommandPalette me={me} setNav={setNav} projectId={nav.projectId} frames={framesQuery} threads={threadsQuery} />
+      {browseScreens && (
+        <ScreenBrowser
+          project={{ _id: project._id, name: project.name, brandColors: project.brandColors }}
+          userId={me._id}
+          initialFrame={targetFrame}
+          onOpen={setNav}
+          onClose={() => setBrowseScreens(false)}
+        />
+      )}
       {/* Row 1 is app chrome, identical to home: tabs left, the global
           cluster right. Everything project-scoped lives on the subnav. */}
       <div className="titlebar">
         {tabStrip}
         <span className="spacer" />
         <button
-          className="btn ghost icon-btn"
+          className="btn ghost jump-trigger"
           aria-label="Search"
           title="Find projects, screens and discussions (⌘K)"
           onClick={() => window.dispatchEvent(new Event("commons:palette"))}
         >
           <Icon name="search" />
+          <span>Jump to…</span>
+          <kbd>⌘K</kbd>
         </button>
         <ServersMenu
           me={me}
@@ -1819,6 +1817,7 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
             <button
               className={`${nav.view === "prototype" ? "on" : ""} ${deviceMenuOpen ? "menu-open" : ""}`}
               aria-label="Prototype"
+              aria-pressed={nav.view === "prototype"}
               title={
                 nav.view === "prototype"
                   ? `Prototype · ${protoDevice.label}. Click to pick a device`
@@ -1830,10 +1829,13 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
               }}
             >
               <Icon name={nav.view === "prototype" ? protoDevice.icon : "play"} />
+              <span>Prototype</span>
+              {nav.view === "prototype" && <Icon name="chevron" size={12} />}
             </button>
             <button
               className={nav.view === "canvas" ? "on" : ""}
               aria-label="Canvas"
+              aria-pressed={nav.view === "canvas"}
               title="Canvas: every screen, comments, notes"
               onClick={() => {
                 setDeviceMenuOpen(false);
@@ -1841,10 +1843,12 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
               }}
             >
               <Icon name="frames" />
+              <span>Canvas</span>
             </button>
             <button
               className={nav.view === "flow" ? "on" : ""}
               aria-label="Flow"
+              aria-pressed={nav.view === "flow"}
               title="Flow: how people move through the app"
               onClick={() => {
                 setDeviceMenuOpen(false);
@@ -1852,6 +1856,7 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
               }}
             >
               <Icon name="flow" />
+              <span>Flow</span>
             </button>
           </div>
           {deviceMenuOpen && (
@@ -1866,12 +1871,18 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
                     setDeviceMenuOpen(false);
                   }}
                 >
-                  <Icon name={d.icon} />
+                  <Icon name={d.icon} /> {d.label}
                 </button>
               ))}
             </div>
           )}
         </div>
+        {frames.length > 0 && (
+          <button className="btn ghost browse-screens" aria-label="Browse screens" title="Browse screens (F)"
+            onClick={() => setBrowseScreens(true)}>
+            <Icon name="screens" /> <span>Screens</span> <small>{frames.length}</small>
+          </button>
+        )}
         <div className="seg-wrap" ref={switcherRef}>
           {/* The active tab owns the project's name; this trigger is just the
               dev-server status and its menu. */}
@@ -1882,6 +1893,12 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
             onClick={() => setSwitcherOpen((o) => !o)}
           >
             <span className={`status-dot ${repoPath ? devStatus.state : ""}`} />
+            <span className="server-label">
+              {!repoPath ? (project.previewUrl ? "Preview" : "No server")
+                : devStatus.state === "ready" ? `Live · :${devStatus.port}`
+                : devStatus.state === "starting" ? "Starting…"
+                : devStatus.state === "error" ? "Server error" : "Stopped"}
+            </span>
             <Icon name="chevron" size={13} />
           </button>
           {switcherOpen && (
@@ -2026,194 +2043,193 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
             )}
           </>
         )}
-        {window.commons && (
-          <SettingPopover
-            icon="folder"
-            label={repoPath ? "Code on this Mac" : "Get the code on this Mac"}
-            attention={!repoPath && !project.previewUrl}
-            open={openSetting === "repo"}
-            onOpenChange={(o) => setOpenSetting(o ? "repo" : null)}
-          >
-            <div className="reveal-form">
-              <span className="reveal-label">Code on this Mac</span>
-              {repoPath ? (
-                <>
-                  <span className="setting-value" title={repoPath}>
-                    {repoPath}
-                  </span>
-                  <div className="reveal-form-row">
-                    <button className="btn ghost" onClick={() => void locateRepo()}>
-                      Change folder…
+        <div className="project-setup" ref={setupRef}>
+          <button className={`btn ghost project-tool ${setupOpen ? "active" : ""}`}
+            title="Project setup (P)" aria-label="Project setup" aria-expanded={setupOpen}
+            onClick={() => setOpenSetting(setupOpen ? null : "setup")}>
+            <Icon name="sliders" /><span className="tool-label">Setup</span>
+            {needsSetup && <span className="attention-dot" />}
+          </button>
+          {setupOpen && (
+            <div className="titlebar-popover setup-pop">
+              {openSetting === "setup" ? (
+                <div className="setup-list">
+                  {setupItems.map(({ key, icon, label }) => (key !== "repo" || window.commons) && (
+                    <button key={key} onClick={() => setOpenSetting(key)}>
+                      <Icon name={icon} />{label}
+                      {key === "repo" && needsSetup && <span className="attention-dot" />}
+                      <Icon name="next" size={13} />
                     </button>
-                  </div>
-                </>
+                  ))}
+                </div>
               ) : (
-                <>
-                  <span className="hint">Screens render live and the agent runs when the code is here.</span>
-                  <div className="reveal-form-row">
-                    {project.gitRemote && (
-                      <button className="btn" disabled={cloning} onClick={() => void cloneProject()} title={project.gitRemote}>
-                        <Icon name="download" /> {cloning ? "Cloning…" : "Get the code"}
-                      </button>
-                    )}
-                    <button className="btn ghost" onClick={() => void locateRepo()}>
-                      {project.gitRemote ? "I already have it…" : "Choose the folder…"}
-                    </button>
-                  </div>
-                </>
+                <button className="setup-back" onClick={() => setOpenSetting("setup")}>
+                  <Icon name="previous" size={14} /> Project setup
+                </button>
+              )}
+              {openSetting === "repo" && (
+                <div className="reveal-form">
+                  <span className="reveal-label">Code on this Mac</span>
+                  {repoPath ? (
+                    <>
+                      <span className="setting-value" title={repoPath}>
+                        {repoPath}
+                      </span>
+                      <div className="reveal-form-row">
+                        <button className="btn ghost" onClick={() => void locateRepo()}>
+                          Change folder…
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="hint">Screens render live and the agent runs when the code is here.</span>
+                      <div className="reveal-form-row">
+                        {project.gitRemote && (
+                          <button className="btn" disabled={cloning} onClick={() => void cloneProject()} title={project.gitRemote}>
+                            <Icon name="download" /> {cloning ? "Cloning…" : "Get the code"}
+                          </button>
+                        )}
+                        <button className="btn ghost" onClick={() => void locateRepo()}>
+                          {project.gitRemote ? "I already have it…" : "Choose the folder…"}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+              {openSetting === "preview" && (
+                <UrlSettingBody
+                  label="Preview link"
+                  hint="Your app on the web. Screens use it when no dev server is running."
+                  placeholder="https://myapp.vercel.app"
+                  value={project.previewUrl}
+                  learned={project.previewSource === "github"}
+                  learnedAt={project.lastDeployAt}
+                  connection={previewConnectionNote}
+                  onDiagnose={() => setConnectionOpen(true)}
+                  onBuildPreview={
+                    project.gitRemote && (!project.previewUrl || project.previewSource === "commons")
+                      ? async () => {
+                          const result = await startPreviewBuild({
+                            projectId: nav.projectId,
+                            userId: me._id,
+                            sessionToken: sessionToken(),
+                          });
+                          return result;
+                        }
+                      : undefined
+                  }
+                  buildStatus={previewBuildStatus}
+                  onReplayDeploys={
+                    githubStatus && githubStatus.repoCovered !== false && !githubStatus.seenDeploy
+                      ? async () => {
+                          const result = await replayDeploysAction({
+                            projectId: nav.projectId,
+                            userId: me._id,
+                            sessionToken: sessionToken(),
+                          });
+                          return result.replayed;
+                        }
+                      : undefined
+                  }
+                  // Offered whenever there is anything to sign in to, which is not
+                  // the same as having a preview URL. Gating this on previewUrl was
+                  // wrong: a project rendering from a local dev server has the same
+                  // shared session and the same problem, and gets the same fix — but
+                  // the button never appeared, so an auth-gated app just looked
+                  // broken with no way out. Prototype resolves through the same
+                  // resolveFrameUrl, so it lands on whichever source the frames use.
+                  onSignIn={
+                    signInTarget
+                      ? () => {
+                          const url = resolveFrameUrl("/", liveStatus, project?.previewUrl)?.url;
+                          if (window.commons?.openSignInWindow && url) {
+                            // The window shares the frames' cookie session, and a
+                            // real window survives what an iframe cannot: OAuth
+                            // redirects, popups, 2FA.
+                            setOpenSetting(null);
+                            void window.commons.openSignInWindow(url).then(() => reloadFrames());
+                          } else {
+                            setOpenSetting(null);
+                            setNav({ ...nav, view: "prototype" });
+                            setSignInHint(true);
+                          }
+                        }
+                      : undefined
+                  }
+                  validate={(url) => (/^https?:\/\/.+/.test(url) ? null : "Needs a full https:// link.")}
+                  onSave={async (url) => {
+                    await setPreviewUrl({
+                      projectId: project._id,
+                      userId: me._id,
+                      sessionToken: sessionToken(),
+                      previewUrl: url ? url.replace(/\/+$/, "") : undefined,
+                    });
+                  }}
+                />
+              )}
+              {openSetting === "drafts" && (
+                <UrlSettingBody
+                  label="Draft previews"
+                  hint="Every agent draft gets its own live link the whole team can open. If your host makes per-branch URLs, paste the pattern with {branch} where the branch name goes."
+                  placeholder={`https://${vercelProject ?? "myapp"}-git-{branch}-team.vercel.app`}
+                  value={project.branchPreviewPattern}
+                  learned={project.branchPatternSource === "github"}
+                  learnedAt={project.lastDeployAt}
+                  connection={previewConnectionNote}
+                  onDiagnose={() => setConnectionOpen(true)}
+                  validate={(v) =>
+                    /^https?:\/\/.+/.test(v) && v.includes("{branch}") ? null : "Needs https:// and a {branch} placeholder."
+                  }
+                  onSave={async (patternValue) => {
+                    await setPreviewUrl({
+                      projectId: project._id,
+                      userId: me._id,
+                      sessionToken: sessionToken(),
+                      previewUrl: project.previewUrl,
+                      branchPreviewPattern: patternValue ? patternValue.replace(/\/+$/, "") : undefined,
+                      hasBranchPattern: true,
+                    });
+                  }}
+                />
+              )}
+              {openSetting === "history" && (
+                <DeployHistoryBody projectId={project._id} me={me} />
+              )}
+              {openSetting === "figma" && (
+                <FigmaSettingBody project={project} me={me} />
               )}
             </div>
-          </SettingPopover>
-        )}
-        <SettingPopover
-          icon="link"
-          label="Preview link"
-          open={openSetting === "preview"}
-          onOpenChange={(o) => setOpenSetting(o ? "preview" : null)}
-        >
-          <UrlSettingBody
-            label="Preview link"
-            hint="Your app on the web. Screens use it when no dev server is running."
-            placeholder="https://myapp.vercel.app"
-            value={project.previewUrl}
-            learned={project.previewSource === "github"}
-            learnedAt={project.lastDeployAt}
-            connection={previewConnectionNote}
-            onDiagnose={() => setConnectionOpen(true)}
-            onBuildPreview={
-              project.gitRemote && (!project.previewUrl || project.previewSource === "commons")
-                ? async () => {
-                    const result = await startPreviewBuild({
-                      projectId: nav.projectId,
-                      userId: me._id,
-                      sessionToken: sessionToken(),
-                    });
-                    return result;
-                  }
-                : undefined
-            }
-            buildStatus={previewBuildStatus}
-            onReplayDeploys={
-              githubStatus && githubStatus.repoCovered !== false && !githubStatus.seenDeploy
-                ? async () => {
-                    const result = await replayDeploysAction({
-                      projectId: nav.projectId,
-                      userId: me._id,
-                      sessionToken: sessionToken(),
-                    });
-                    return result.replayed;
-                  }
-                : undefined
-            }
-            // Offered whenever there is anything to sign in to, which is not
-            // the same as having a preview URL. Gating this on previewUrl was
-            // wrong: a project rendering from a local dev server has the same
-            // shared session and the same problem, and gets the same fix — but
-            // the button never appeared, so an auth-gated app just looked
-            // broken with no way out. Prototype resolves through the same
-            // resolveFrameUrl, so it lands on whichever source the frames use.
-            onSignIn={
-              signInTarget
-                ? () => {
-                    const url = resolveFrameUrl("/", liveStatus, project?.previewUrl)?.url;
-                    if (window.commons?.openSignInWindow && url) {
-                      // The window shares the frames' cookie session, and a
-                      // real window survives what an iframe cannot: OAuth
-                      // redirects, popups, 2FA.
-                      setOpenSetting(null);
-                      void window.commons.openSignInWindow(url).then(() => reloadFrames());
-                    } else {
-                      setOpenSetting(null);
-                      setNav({ ...nav, view: "prototype" });
-                      setSignInHint(true);
-                    }
-                  }
-                : undefined
-            }
-            validate={(url) => (/^https?:\/\/.+/.test(url) ? null : "Needs a full https:// link.")}
-            onSave={async (url) => {
-              await setPreviewUrl({
-                projectId: project._id,
-                userId: me._id,
-                sessionToken: sessionToken(),
-                previewUrl: url ? url.replace(/\/+$/, "") : undefined,
-              });
-            }}
-          />
-        </SettingPopover>
-        <SettingPopover
-          icon="branch"
-          label="Draft previews"
-          open={openSetting === "drafts"}
-          onOpenChange={(o) => setOpenSetting(o ? "drafts" : null)}
-        >
-          <UrlSettingBody
-            label="Draft previews"
-            hint="Every agent draft gets its own live link the whole team can open. If your host makes per-branch URLs, paste the pattern with {branch} where the branch name goes."
-            placeholder={`https://${vercelProject ?? "myapp"}-git-{branch}-team.vercel.app`}
-            value={project.branchPreviewPattern}
-            learned={project.branchPatternSource === "github"}
-            learnedAt={project.lastDeployAt}
-            connection={previewConnectionNote}
-            onDiagnose={() => setConnectionOpen(true)}
-            validate={(v) =>
-              /^https?:\/\/.+/.test(v) && v.includes("{branch}") ? null : "Needs https:// and a {branch} placeholder."
-            }
-            onSave={async (patternValue) => {
-              await setPreviewUrl({
-                projectId: project._id,
-                userId: me._id,
-                sessionToken: sessionToken(),
-                previewUrl: project.previewUrl,
-                branchPreviewPattern: patternValue ? patternValue.replace(/\/+$/, "") : undefined,
-                hasBranchPattern: true,
-              });
-            }}
-          />
-        </SettingPopover>
-        <SettingPopover
-          icon="layers"
-          label="History"
-          open={openSetting === "history"}
-          onOpenChange={(o) => setOpenSetting(o ? "history" : null)}
-        >
-          <DeployHistoryBody projectId={project._id} me={me} />
-        </SettingPopover>
-        <SettingPopover
-          icon="frames"
-          label="Figma"
-          open={openSetting === "figma"}
-          onOpenChange={(o) => setOpenSetting(o ? "figma" : null)}
-        >
-          <FigmaSettingBody project={project} me={me} />
-        </SettingPopover>
+          )}
+        </div>
         <span className="tb-divider" />
         {(repoPath || project.gitRemote || convexSessions.length > 0) && (
           <button
-            className={`btn ghost icon-btn ${sidePanel === "agents" ? "active" : ""}`}
-            aria-label="Agent sessions"
+            className={`btn ghost project-tool ${sidePanel === "agents" ? "active" : ""}`}
+            aria-pressed={sidePanel === "agents"} aria-label="Agent sessions"
             title="Agent sessions (A)"
             onClick={() => toggleSidePanel("agents")}
           >
-            <Icon name="zap" />
+            <Icon name="zap" /><span className="tool-label">Agents</span>
             {runningCount > 0 && <span className="count-badge live">{runningCount}</span>}
           </button>
         )}
         <button
-          className={`btn ghost icon-btn ${sidePanel === "narrate" ? "active" : ""}`}
-          aria-label="Narrate"
+          className={`btn ghost project-tool ${sidePanel === "narrate" ? "active" : ""}`}
+          aria-pressed={sidePanel === "narrate"} aria-label="Narrate"
           title="Narrate: design rationale annotations (N)"
           onClick={() => toggleSidePanel("narrate")}
         >
-          <Icon name="pen" />
+          <Icon name="pen" /><span className="tool-label">Narrate</span>
         </button>
         <button
-          className={`btn ghost icon-btn ${sidePanel === "coverage" ? "active" : ""}`}
-          aria-label="Coverage"
+          className={`btn ghost project-tool ${sidePanel === "coverage" ? "active" : ""}`}
+          aria-pressed={sidePanel === "coverage"} aria-label="Coverage"
           title="Coverage: what the canvas might be missing (G)"
           onClick={() => toggleSidePanel("coverage")}
         >
-          <Icon name="layers" />
+          <Icon name="layers" /><span className="tool-label">Coverage</span>
           {(annotationData?.draftCount ?? 0) > 0 && (
             <span className="count-badge">{annotationData!.draftCount}</span>
           )}
@@ -2221,15 +2237,14 @@ export default function ProjectView({ me, nav, setNav, tabStrip, onProjectName, 
         <span className="tb-divider" />
         {/* Presence = teammates only; your own face is the account menu. */}
         <div className="avatar-stack">
-          {activeUsers.map(
-            (user) =>
-              user &&
-              user._id !== me._id && (
+          {teammates.slice(0, 3).map((user) =>
+              user && (
                 <span key={user._id} className="avatar" style={{ background: user.avatarColor }} title={`${user.name} is here now`}>
                   {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : initials(user.name)}
                 </span>
               )
           )}
+          {teammates.length > 3 && <span className="avatar more-people">+{teammates.length - 3}</span>}
         </div>
         <SharePopover
           project={project}

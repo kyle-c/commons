@@ -21,6 +21,8 @@ export type LibraryView = {
   status: string;
   order: ProjectOrder;
   scrollTop: number;
+  workspace: string;
+  returnTo?: string;
 };
 
 export function projectScore(
@@ -40,7 +42,8 @@ export function projectLibrary(
   query: string,
   filter: ProjectFilter,
   status: string,
-  order: ProjectOrder
+  order: ProjectOrder,
+  workspace = ""
 ) {
   const searching = !!query.trim();
   const groups = new Map<string, { key: string; name: string; projects: ProjectCardData[] }>();
@@ -49,8 +52,11 @@ export function projectLibrary(
     if (!groups.has(key)) groups.set(key, { key, name, projects: [] });
     return groups.get(key)!;
   };
-  for (const w of workspaces) addGroup(w._id, w.name);
+  for (const w of workspaces) {
+    if (!workspace || w._id === workspace) addGroup(w._id, w.name);
+  }
   for (const p of projects) {
+    if (workspace && (p.workspaceId ?? "unassigned") !== workspace) continue;
     if ((status && status !== p.status) || (searching && !projectScore(query, p))) continue;
     if (p.archivedAt) {
       counts.archived++;
@@ -79,4 +85,18 @@ export function projectLibrary(
     });
   }
   return { sections, counts };
+}
+
+// A project provides color, never arbitrary CSS. Projects with no detected
+// brand still get a consistent mount in the library and in Quick Look.
+export function projectTint(project: Pick<ProjectCardData, "_id" | "brandColors">) {
+  const brand = project.brandColors?.find((value) => {
+    if (!/^#[a-f\d]{6}$/i.test(value)) return false;
+    const channels = [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16));
+    return Math.max(...channels) - Math.min(...channels) > 40;
+  });
+  if (brand) return brand;
+  let hash = 0;
+  for (const c of project._id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  return `var(--mount-${hash % 6})`;
 }

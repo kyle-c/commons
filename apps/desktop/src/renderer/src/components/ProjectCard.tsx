@@ -1,11 +1,13 @@
-import { memo, useRef, useState } from "react";
+import { memo, useRef, useState, type CSSProperties } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@commons/backend/convex/_generated/api";
 import type { Id } from "@commons/backend/convex/_generated/dataModel";
 import { stackLabel } from "@commons/shared";
 import type { Nav } from "../App";
 import { initials, timeAgo, sessionToken } from "../lib/session";
-import { STATUSES, type ProjectCardData } from "../lib/projectLibrary";
+import { useClickOutside } from "../lib/useClickOutside";
+import { useSurfaceExclusivity } from "../lib/surfaces";
+import { projectTint, STATUSES, type ProjectCardData } from "../lib/projectLibrary";
 import { toast } from "../lib/toast";
 import { vacuumFrom } from "../lib/celebrate";
 import Icon from "./icons";
@@ -37,11 +39,13 @@ export default memo(function ProjectCard({
   userId,
   setNav,
   onCover,
+  onPreview,
   stopServer,
 }: {
   project: ProjectCardData;
   userId: Id<"users">;
   setNav: (nav: Nav) => void;
+  onPreview: (id: Id<"projects">) => void;
   onCover: (id: Id<"projects">) => void;
   stopServer: (id: Id<"projects">) => void;
 }) {
@@ -54,6 +58,11 @@ export default memo(function ProjectCard({
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const card = useRef<HTMLElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useClickOutside(menu, () => setActionsOpen(false), actionsOpen);
+  useSurfaceExclusivity(`card-${p._id}`, actionsOpen, () => setActionsOpen(false));
   const args = { projectId: p._id, userId, sessionToken: sessionToken() };
   const open = (threadId?: Id<"threads">) =>
     setNav({ screen: "project", projectId: p._id, view: "canvas", threadId });
@@ -93,47 +102,91 @@ export default memo(function ProjectCard({
   const pinLabel = (p.pinned ? "Unpin " : "Pin ") + p.name;
   const count = p.openThreadCount;
   return (
-    <article className="project-card" ref={card} data-flip-id={p._id}>
+    <article
+      className="project-card"
+      ref={card}
+      data-flip-id={p._id}
+      style={{ "--tint": projectTint(p) } as CSSProperties}
+    >
       <div className="project-cover" aria-hidden>
         {p.coverUrl ? (
           <img className="cover-img" src={p.coverUrl} alt="" loading="lazy" decoding="async" />
-        ) : p.coverScreens.length ? (
-          <ScreensCover screens={p.coverScreens} seed={p._id} />
+        ) : p.coverScreens.some((screen) => screen.url) ? (
+          <ScreensCover screens={p.coverScreens} />
         ) : (
-          <span className="cover-empty">No screens yet</span>
+          <span className="cover-empty">{initials(p.name)}</span>
         )}
       </div>
-      {editing ? (
-        <input
-          className="card-rename"
-          aria-label="Project name"
-          defaultValue={p.name}
-          autoFocus
-          onFocus={(e) => e.target.select()}
-          onBlur={(e) => commit(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") e.currentTarget.blur();
-            if (e.key === "Escape") {
-              e.currentTarget.value = p.name;
-              e.currentTarget.blur();
-            }
-          }}
-        />
-      ) : (
+      <div className="card-details">
+        {editing ? (
+          <input
+            className="card-rename"
+            aria-label="Project name"
+            defaultValue={p.name}
+            autoFocus
+            onFocus={(e) => e.target.select()}
+            onBlur={(e) => commit(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") {
+                e.currentTarget.value = p.name;
+                e.currentTarget.blur();
+              }
+            }}
+          />
+        ) : (
+          <button
+            className="card-name"
+            title={p.frameCount ? `${p.name} · Enter to open, Space to preview` : p.name}
+            aria-label={`Open ${p.name}`}
+            disabled={confirm && p.canDelete}
+            onClick={() => open()}
+          >
+            {p.name}
+          </button>
+        )}
+        <div className="card-facts">
+          {p.visibility === "private" && (
+            <span title="Private project" aria-label="Private">
+              <Icon name="lock" size={13} />
+            </span>
+          )}
+          <span>{stackLabel(p.framework)}</span>
+          {p.frameCount > 0 ? (
+            <button
+              className="card-preview-link"
+              onClick={() => onPreview(p._id)}
+              title="Browse screens (Space)"
+            >
+              {p.frameCount > 200 ? "200+" : p.frameCount} {p.frameCount === 1 ? "screen" : "screens"}
+            </button>
+          ) : (
+            <span>Needs setup</span>
+          )}
+          {!p.archivedAt && (
+            <span title={new Date(p.lastActivityAt).toLocaleString()}>{timeAgo(p.lastActivityAt)} ago</span>
+          )}
+          {p.creator && p.creator._id !== userId && (
+            <span className="card-creator" title={p.creator.name}>
+              by {p.creator.name}
+            </span>
+          )}
+        </div>
+      </div>
+      {p.frameCount > 0 && (
         <button
-          className="card-name"
-          title={p.name}
-          aria-label={`Open ${p.name}`}
-          disabled={confirm && p.canDelete}
-          onClick={() => open()}
+          className="btn icon-btn quick-look"
+          onClick={() => onPreview(p._id)}
+          title="Browse screens (Space)"
+          aria-label={`Preview ${p.name}`}
         >
-          {p.name}
+          <Icon name="expand" />
         </button>
       )}
       {p.archivedAt ? (
         <div
-          className="meta archive-options"
+          className="archive-options"
           onKeyDown={(e) => {
             if (e.key === "Escape") setConfirm(false);
           }}
@@ -164,92 +217,97 @@ export default memo(function ProjectCard({
         </div>
       ) : (
         <>
-          <div className="card-actions">
+          <button
+            className={`btn icon-btn card-pin ${p.pinned ? "pinned" : ""}`}
+            aria-label={pinLabel}
+            title={pinLabel}
+            aria-pressed={p.pinned}
+            onClick={() => void pin(args).catch(() => failed("update the pin"))}
+          >
+            <Icon name="pin" size={15} />
+          </button>
+          <div
+            className="card-actions"
+            ref={menu}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") trigger.current?.focus();
+            }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setActionsOpen(false);
+            }}
+          >
             <button
-              className={`btn ghost icon-btn card-edit ${p.pinned ? "pinned" : ""}`}
-              aria-label={pinLabel}
-              title={pinLabel}
-              onClick={() => void pin(args).catch(() => failed("update the pin"))}
+              className="btn ghost icon-btn"
+              ref={trigger}
+              aria-label={`Actions for ${p.name}`}
+              title="Project actions"
+              aria-expanded={actionsOpen}
+              onClick={() => setActionsOpen(!actionsOpen)}
             >
-              <Icon name="pin" size={14} />
+              <Icon name="more" size={17} />
             </button>
-            <button
-              className="btn ghost icon-btn card-edit"
-              title="Rename"
-              aria-label={`Rename ${p.name}`}
-              onClick={() => setEditing(true)}
-            >
-              <Icon name="pen" size={14} />
-            </button>
-            <button
-              className="btn ghost icon-btn card-edit"
-              title="Change cover"
-              aria-label={`Change cover for ${p.name}`}
-              onClick={() => onCover(p._id)}
-            >
-              <Icon name="image" size={14} />
-            </button>
-            <button
-              className="btn ghost icon-btn card-edit"
-              title="Archive and pause guest access"
-              aria-label={`Archive ${p.name}`}
-              disabled={busy}
-              onClick={putAway}
-            >
-              <Icon name="archive" size={14} />
-            </button>
-          </div>
-          <div className="meta">
-            {p.visibility === "private" && (
-              <span title="Private project" aria-label="Private">
-                <Icon name="lock" size={13} />
-              </span>
-            )}
-            <span>{stackLabel(p.framework)}</span>
-            {p.creator && p.creator._id !== userId && <span className="card-creator">by {p.creator.name}</span>}
-            <span title={new Date(p.lastActivityAt).toLocaleString()}>{timeAgo(p.lastActivityAt)} ago</span>
-          </div>
-          {p.openThread && (
-            <button className="card-said" title="Go to this thread" onClick={() => open(p.openThread?.threadId)}>
-              <b>{p.openThread.author}</b> {p.openThread.body}
-            </button>
-          )}
-          <div className="foot">
-            <div className="foot-signals">
-              <label className="status-chip">
-                <span className="status-swatch" data-status={p.status} />
-                {p.status ? STATUSES[p.status] : "Set status"}
-                <Icon name="chevron" size={12} />
-                <select
-                  aria-label={`Status of ${p.name}`}
-                  value={p.status ?? ""}
-                  onChange={(e) => {
-                    const value = e.currentTarget.value as keyof typeof STATUSES | "";
-                    void status({ ...args, status: value || undefined }).catch(() => failed("change the status"));
-                  }}
-                >
-                  <option value="">No status</option>
-                  {Object.entries(STATUSES).map(([value, label]) => (
-                    <option value={value} key={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {count > 0 ? (
-                <button
-                  className="signal comment"
-                  title="Review open threads"
-                  onClick={() => open(p.openThread?.threadId)}
-                >
-                  <Icon name="message" size={14} /> {count > 200 ? "200+" : count} open
+            {actionsOpen && (
+              <div className="card-menu" onClick={() => setActionsOpen(false)}>
+                <button aria-label={`Rename ${p.name}`} onClick={() => setEditing(true)}>
+                  <Icon name="pen" /> Rename
                 </button>
-              ) : !p.frameCount ? (
-                <span className="signal warn">Needs setup</span>
-              ) : null}
-            </div>
+                <button aria-label={`Change cover for ${p.name}`} onClick={() => onCover(p._id)}>
+                  <Icon name="image" /> Change cover
+                </button>
+                <button
+                  title="Archive and pause guest access"
+                  aria-label={`Archive ${p.name}`}
+                  disabled={busy}
+                  onClick={putAway}
+                >
+                  <Icon name="archive" /> Archive
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="card-signals">
+            <label className="status-chip">
+              <span className="status-swatch" data-status={p.status} />
+              {p.status ? STATUSES[p.status] : "Set status"}
+              <Icon name="chevron" size={12} />
+              <select
+                aria-label={`Status of ${p.name}`}
+                value={p.status ?? ""}
+                onChange={(e) => {
+                  const value = e.currentTarget.value as keyof typeof STATUSES | "";
+                  void status({ ...args, status: value || undefined }).catch(() =>
+                    failed("change the status")
+                  );
+                }}
+              >
+                <option value="">No status</option>
+                {Object.entries(STATUSES).map(([value, label]) => (
+                  <option value={value} key={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {count > 0 ? (
+              <button
+                className="signal comment"
+                title="Review open threads"
+                onClick={() => open(p.openThread?.threadId)}
+              >
+                <Icon name="message" size={14} /> {count > 200 ? "200+" : count} open
+              </button>
+            ) : null}
             <Presence userId={userId} id={p._id} />
           </div>
+          {p.openThread && (
+            <button
+              className="card-said"
+              title={`Open discussion · ${p.openThread.body}`}
+              onClick={() => open(p.openThread?.threadId)}
+            >
+              <b>{p.openThread.author}</b> {p.openThread.body || "Attachment"}
+            </button>
+          )}
         </>
       )}
     </article>

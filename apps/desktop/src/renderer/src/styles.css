@@ -420,56 +420,6 @@ textarea:focus {
   margin-bottom: -8px;
 }
 
-/* ---------- Project list ---------- */
-
-.home {
-  flex: 1;
-  overflow-y: auto;
-  padding: 40px 48px;
-}
-.home-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-bottom: 24px;
-}
-.home-header h1 {
-  /* Display moments carry the brand's editorial serif; the tool stays sans. */
-  font-family: var(--font-display);
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-.project-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 16px;
-}
-.project-card {
-  text-align: left;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-lg);
-  overflow: hidden; /* full-bleed cover clips to the card's radius */
-  padding: 0 0 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
-}
-.project-card:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-panel-raised);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-panel);
-}
-.project-card:active {
-  transform: translateY(0);
-}
 /* Cards rise in once per load — staggered so the grid reads as assembling
    instantly rather than popping in as one block. */
 .project-grid .project-card {
@@ -484,22 +434,6 @@ textarea:focus {
 .project-card.skeleton-card {
   pointer-events: none;
   animation: fade-in var(--dur-med) var(--ease-out);
-}
-.project-card .name {
-  font-size: var(--text-lg);
-  font-weight: 600;
-}
-.project-card .meta {
-  font-size: var(--text-sm);
-  color: var(--text-tertiary);
-  display: flex;
-  gap: 10px;
-}
-.project-card .foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 4px;
 }
 .badge {
   font-size: var(--text-xs);
@@ -750,8 +684,30 @@ textarea:focus {
   transition: filter var(--dur-fast) var(--ease-out);
   animation: fade-in var(--dur-med) var(--ease-out);
 }
-.pin:hover {
-  filter: brightness(1.15);
+.pin:is(:hover, :focus-visible) { z-index: 15; }
+.pin-peek {
+  display: none;
+  position: absolute;
+  bottom: 135%;
+  width: 228px;
+  padding: 12px 14px;
+  pointer-events: none;
+  text-align: left;
+  font-size: var(--text-md);
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  border: 1px solid var(--sheet-edge);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+  overflow-wrap: anywhere;
+}
+.pin-peek b { display: block; margin-bottom: 4px; font-weight: 600; }
+.pin-peek span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pin:not(.selected):is(:hover, :focus-visible) .pin-peek {
+  display: block;
+  animation: fade-in var(--dur-fast) var(--ease-out);
 }
 .pin.resolved {
   background: var(--text-tertiary);
@@ -1816,14 +1772,6 @@ kbd {
   flex: 1;
 }
 
-/* Project card cover: the project's own screens on a little table (see the
-   brand layer at the end). Uploaded covers fill it edge to edge. */
-.project-cover {
-  position: relative;
-  width: 100%;
-  overflow: hidden;
-}
-
 /* Popover menus (add-project, account) + sharing member rows */
 .popover-menu {
   padding: 6px;
@@ -2135,6 +2083,7 @@ kbd {
   *,
   *::before,
   *::after {
+    animation-delay: 0s !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -2502,32 +2451,6 @@ kbd {
   white-space: nowrap;
 }
 
-.project-card {
-  position: relative;
-}
-.card-edit {
-  position: absolute;
-  top: 26px;
-  right: 26px;
-  z-index: 2;
-  opacity: 0;
-  /* Covers vary from sand to charcoal — panel-toned chips stay
-     readable over any of them in both themes. */
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
-  border-color: var(--border-subtle);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-  transition: opacity var(--dur-fast) var(--ease-out);
-}
-.project-card:hover .card-edit,
-.card-edit:focus-visible {
-  opacity: 1;
-}
-.card-edit:hover {
-  background: var(--bg-panel);
-  color: var(--text-primary);
-}
-
 /* Prototype: route drawer + toolbar */
 .proto-body {
   flex: 1;
@@ -2778,35 +2701,6 @@ kbd {
     top 380ms var(--ease-out),
     width 380ms var(--ease-out),
     height 380ms var(--ease-out);
-}
-
-/* Full-bleed cover: flush left/top/right; body content keeps its inset. */
-.project-cover {
-  position: relative;
-  border-radius: 0;
-  overflow: hidden;
-}
-.cover-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.project-card .meta,
-.project-card .foot {
-  padding: 0 16px;
-}
-.card-actions {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 2;
-  display: flex;
-  gap: 6px;
-}
-.card-actions .card-edit {
-  position: static;
 }
 
 /* Inline link inside hints (e.g. Slack's webhook guide). */
@@ -4141,7 +4035,7 @@ kbd {
 .btn {
   border-radius: 8px;
   border-color: var(--border-strong);
-  box-shadow: 0 2px 0 var(--border-strong);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 7%, transparent);
   transition:
     background var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out),
@@ -4151,7 +4045,7 @@ kbd {
 }
 .btn:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 3px 0 var(--border-strong);
+  box-shadow: var(--shadow-card);
 }
 .btn:active:not(:disabled) {
   transform: translateY(2px);
@@ -4221,8 +4115,7 @@ kbd {
   font-family: var(--font-ui);
 }
 
-/* The front door (sign-in, setup): the site's paper-and-dots canvas and a
-   card built like its sheets, with a sticker slapped on the corner. */
+/* Sign-in and setup use the same paper as the gallery. */
 .center-screen {
   background-color: var(--bg-app);
   background-image: radial-gradient(circle, var(--canvas-dot) 1.2px, transparent 1.4px);
@@ -4232,12 +4125,11 @@ kbd {
   position: relative;
   width: 400px;
   padding: 32px;
-  border: 1.5px solid var(--btn-edge);
+  border: 1px solid var(--sheet-edge);
   border-radius: 20px;
-  box-shadow:
-    0 6px 0 var(--btn-ledge),
-    0 24px 48px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-sheet);
 }
+.sign-in h1 { display: flex; gap: 12px; align-items: center; }
 .center-card h1 {
   font-size: 34px;
   letter-spacing: -0.02em;
@@ -4245,18 +4137,6 @@ kbd {
 }
 .center-card .lede {
   font-size: var(--text-lg);
-}
-.center-card::before {
-  content: "\1F525" / "";
-  position: absolute;
-  top: -20px;
-  right: -16px;
-  font-size: 38px;
-  line-height: 1;
-  transform: rotate(14deg);
-  pointer-events: none;
-  filter: drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff)
-    drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 5px 7px rgba(0, 0, 0, 0.25));
 }
 .center-card .btn {
   justify-content: center;
@@ -4266,30 +4146,15 @@ kbd {
   font-size: var(--text-lg);
 }
 
-/* ── Brand layer, part two (2026-09-28): the working chrome ──────────────
-   Part one dressed the edges, and the canvas screen still read as the old
-   app. This carries the site's one structural idea into the tool: anything
-   you can pick up has an ink edge and a ledge. That means the screens on
-   the canvas (sheets on a table), everything that floats over them, and the
-   tab you're on. The view switcher becomes a row of keys with the current
-   one pressed in ink, Share is the one ember action in the project chrome,
-   and section names speak Fraunces. The user's own screens stay unpainted. */
-
-/* Screens on the canvas. Canvas units on purpose: the edge thins to a
-   hairline as you zoom out, the way a printed sheet would. */
+/* A thin edge keeps screenshots distinct on pale canvases. */
 .frame {
   border-color: var(--sheet-edge);
   border-radius: 12px;
-  box-shadow:
-    0 0 0 1px var(--sheet-edge),
-    0 6px 0 1px var(--sheet-ledge);
+  box-shadow: 0 0 0 1px var(--sheet-edge), var(--shadow-card);
 }
 .frame.focused {
   border-color: var(--sheet-edge);
-  box-shadow:
-    0 0 0 5px var(--btn-primary-bg),
-    0 0 0 6px var(--sheet-edge),
-    0 10px 0 6px var(--sheet-ledge);
+  box-shadow: 0 0 0 5px var(--btn-primary-bg), var(--shadow-screen);
 }
 .frame-header {
   border-radius: 11px 11px 0 0;
@@ -4309,7 +4174,11 @@ kbd {
 }
 .section-label {
   font-family: var(--font-display);
-  font-size: 24px;
+  font-size: 21px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 10px 2px 0;
+  background: var(--bg-canvas);
   font-weight: 600;
   line-height: 1.1;
   letter-spacing: -0.01em;
@@ -4338,7 +4207,7 @@ kbd {
 .heatmap-chip,
 .sticker-dock,
 .bloom-palette {
-  border: 1.5px solid var(--sheet-edge);
+  border: 1px solid var(--sheet-edge);
   box-shadow: var(--shadow-sheet);
 }
 .titlebar-popover,
@@ -4361,9 +4230,21 @@ kbd {
 
 /* The canvas dock: a toggled mode is a key held down, in ink. */
 .canvas-toolbar {
-  padding: 5px;
+  padding: 6px;
   gap: 3px;
+  border-radius: 15px;
+  max-width: calc(100% - 16px);
 }
+.canvas-toolbar .btn {
+  height: 34px;
+  min-width: 32px;
+  justify-content: center;
+  flex: none;
+  padding: 0 7px;
+  gap: 6px;
+}
+.canvas-toolbar .zoom { min-width: 48px; }
+.canvas-toolbar .tb-divider { flex: none; align-self: center; }
 .canvas-toolbar .btn.active,
 .canvas-toolbar .btn.active:hover {
   background: var(--text-primary);
@@ -4388,6 +4269,16 @@ kbd {
   border-radius: 10px;
   gap: 2px;
 }
+.subnav { gap: 6px; padding-inline: 12px; }
+.subnav .seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  font-weight: 600;
+}
 .seg button {
   border-radius: 7px;
 }
@@ -4407,6 +4298,10 @@ kbd {
   border-radius: 0 0 7px 7px;
 }
 .device-menu button {
+  gap: 8px;
+  padding: 9px 12px;
+  justify-content: flex-start;
+  white-space: nowrap;
   color: color-mix(in srgb, var(--bg-panel) 70%, transparent);
 }
 .device-menu button:hover {
@@ -4446,137 +4341,9 @@ kbd {
 
 /* The running app in Prototype sits on the same ledge as the canvas screens. */
 .proto-device {
-  border: 1.5px solid var(--sheet-edge);
+  border: 1px solid var(--sheet-edge);
   border-radius: var(--radius-sheet);
   box-shadow: 0 6px 0 var(--sheet-ledge);
-}
-
-/* Home: project cards. The cover is a little table holding the project's
-   own screens, each shaped like its frame (components/ScreensCover). At rest
-   the card is quiet, a hairline and a soft shadow; picking it up (hover)
-   brings the sheet edge and ledge. */
-.home-header h1 {
-  font-size: 30px;
-  letter-spacing: -0.01em;
-}
-.project-card {
-  gap: 0;
-  padding: 0 0 14px;
-  border: 1px solid var(--border-default);
-  border-radius: 16px;
-  box-shadow: var(--shadow-card);
-}
-.project-card:hover {
-  border-color: var(--sheet-edge);
-  background: var(--bg-panel);
-  transform: translateY(-3px);
-  box-shadow: 0 5px 0 var(--sheet-ledge), var(--shadow-card);
-}
-.project-card:active {
-  transform: translateY(1px);
-  box-shadow: 0 1px 0 var(--sheet-ledge);
-}
-.project-card.skeleton-card {
-  box-shadow: none;
-}
-.project-cover {
-  aspect-ratio: 19 / 10; /* ScreensCover's TABLE */
-  border-bottom: 1px solid var(--border-subtle);
-  background-color: var(--bg-canvas);
-  background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.2px);
-  background-size: 16px 16px;
-}
-.screens-cover {
-  position: absolute;
-  inset: 0;
-}
-.cover-screen {
-  position: absolute;
-  overflow: hidden;
-  background: #fff; /* the user's app surface, as on the canvas */
-  box-shadow:
-    0 0 0 1.5px var(--sheet-edge),
-    0 3px 0 1.5px var(--sheet-ledge),
-    var(--shadow-screen);
-}
-.cover-screen img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top;
-}
-/* Captured nothing yet: a blank page in the frame's shape, top bar only. It
-   is a placeholder, not the user's app, so it takes the theme's colors. */
-.cover-blank {
-  position: absolute;
-  inset: 0;
-  background: var(--bg-panel);
-}
-.cover-blank::before {
-  content: "";
-  position: absolute;
-  inset: 8% 10% auto;
-  height: 6%;
-  border-radius: 3px;
-  background: var(--border-default);
-}
-/* The newest open comment, pinned where it was left. */
-.cover-pin {
-  position: absolute;
-  width: 16px;
-  height: 16px;
-  border-radius: 50% 50% 50% 3px;
-  background: var(--comment);
-  box-shadow:
-    0 0 0 1.5px #fff,
-    0 2px 5px rgba(0, 0, 0, 0.3);
-  transform: translate(-3px, -100%);
-}
-.cover-empty {
-  position: absolute;
-  inset: 14px 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1.5px dashed var(--border-strong);
-  border-radius: 12px;
-  font: 500 14px/1.3 var(--font-hand);
-  color: var(--text-tertiary);
-}
-.card-name {
-  padding: 12px 16px 2px;
-  font: 600 19px/1.2 var(--font-display);
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.card-rename {
-  margin: 8px 11px 0;
-  padding: 3px 5px;
-  font: 600 18px/1.2 var(--font-display);
-  color: var(--text-primary);
-}
-.project-card .meta {
-  margin-top: 2px;
-}
-.card-said {
-  margin: 6px 16px 0;
-  font: 500 13.5px/1.35 var(--font-hand);
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.card-said b {
-  font-weight: 500;
-  color: var(--comment);
-}
-.project-card .foot {
-  margin-top: 10px;
 }
 
 /* Sentence case everywhere, as on the site: no tracked capitals. Group
